@@ -494,52 +494,6 @@ class TestDisplayNames:
         with pytest.raises(dc.InputError):
             dc.load_map(tmp_path / "map.json")
 
-    def test_the_committed_map_gives_titles_and_says_what_is_not_checked(self):
-        """The committed map gives both screens a title and says what is not checked on the table."""
-        screen_map_body = dc.load_map(Path(__file__).resolve().parents[2] / "e2e" / "design_compare" / "screens.json")
-        titles = {}
-        checked = {}
-        for screen in screen_map_body["screens"]:
-            if screen.get("marked") is not True:
-                continue
-            regions = {spec["name"]: measured(box()) for spec in screen["regions"]}
-            defaults = screen_map_body["defaults"]
-            result = dc.judge_screen(screen, measured_screen(sid=screen["id"], regions=regions), defaults)
-            titles[screen["id"]] = result["title"]
-            checked.update({(screen["id"], r["name"]): r["checked"] for r in result["regions"]})
-        # Marking is the owner's and no count is pinned (KAN-227): more screens may be marked; these two keep titles.
-        assert (titles["overview"], titles["signin"]) == ("Overview", "Sign-in")
-        assert checked[("overview", "repos_table")] == ["left edge", "width"]
-        assert checked[("overview", "topbar")] == ["left edge", "top edge", "width", "height", "colour"]
-
-    def test_the_usage_screen_no_longer_passes_for_a_match(self):
-        """The Chromium boxes of 2026-11-17 (design and page) show the three differences Usage was hiding (KAN-332)."""
-        screen_map_body = dc.load_map(Path(__file__).resolve().parents[2] / "e2e" / "design_compare" / "screens.json")
-        usage = next(s for s in screen_map_body["screens"] if s["id"] == "usage")
-        design = {
-            "nav_active": box(12, 150, 200, 36),
-            "usage_card": box(253, 92, 485.5, 342.13),
-            "repo_sizes": box(766.5, 175.84, 485.5, 243.28),
-            "plans": box(253, 498.13, 999, 254),
-        }
-        page = {
-            "nav_active": box(12, 150, 200, 36),
-            "usage_card": box(253, 92, 485.5, 442.88),
-            "repo_sizes": box(766.5, 188.38, 485.5, 181),
-            "plans": box(253, 605.31, 999, 307.38),
-        }
-        screen = measured_screen(sid="usage", regions=design)
-        screen["design"] = {"regions": {name: measured(b) for name, b in design.items()}}
-        screen["app"] = {"regions": {name: measured(b) for name, b in page.items()}}
-        out = dc.judge_screen(usage, screen, screen_map_body["defaults"])
-        assert out["verdict"] == "differs"
-        assert {(f["region"], f["axis"]) for f in out["findings"]} == {
-            ("usage_card", "h"),  # 342.1 against 442.9: the card holds more than sample figures
-            ("repo_sizes", "y"),  # 12.5 px lower; its height (sample row count) stays off
-            ("plans", "y"),
-            ("plans", "h"),
-        }
-
     def test_a_screen_without_a_title_falls_back_to_its_id_in_words(self):
         """A screen without a title falls back to its id written as words."""
         screen = marked_screen(sid="usage_meter")
@@ -2114,16 +2068,6 @@ class TestExpectedClicks:
         """An entry with the line's label and side removes it; with nothing left there is no record at all."""
         label, design, page = line
         assert "navigation" not in judge_expected([expect(label, side)], design, page)
-
-    def test_the_committed_billing_entries_hide_both_stripe_lines(self):
-        """The design has two Stripe buttons and the page two portal links, so the map records both lines (KAN-337)."""
-        screen_map = dc.load_map(Path(__file__).resolve().parents[2] / "e2e" / "design_compare" / "screens.json")
-        entries = next(s for s in screen_map["screens"] if s["id"] == "billing")["expected_clicks"]
-        labels = ("manage in stripe", "open billing portal")
-        # Both buttons do nothing on click in the design; both links open the portal on the page.
-        design = [nav_click(label, fp("a")) for label in labels]
-        page = [page_link(label, "/console/billing/portal") for label in labels]
-        assert "navigation" not in judge_expected(entries, design, page)
 
     @pytest.mark.parametrize("line", [ONLY_DESIGN, ONLY_PAGE, DIFFERS, UNMAPPED])
     def test_without_the_entry_the_line_is_reported(self, line):

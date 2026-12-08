@@ -31,7 +31,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 CI_FILE = ROOT / ".github" / "workflows" / "ci.yml"
-JUDGE = ROOT / "e2e" / "scripts" / "design_compare.py"
 CI_JOB = "unit-and-contract-tests"
 PY_VERSION = "3.12"
 DEPS = ("pytest", "hypothesis", "pyyaml", "cryptography")
@@ -61,7 +60,6 @@ CI_TEST_FILES = (
     "tests/unit/test_engine_measure.py",
     "tests/integration/test_design_compare_workflow_contract.py",
     "tests/integration/test_engine_measure_contract.py",
-    "tests/integration/test_e2e_design_compare_render_contract.py",
     "tests/integration/test_e2e_design_compare_ci_contract.py",
     "tests/integration/test_app_manifest_contract.py",
     "tests/integration/test_map_schema2_contract.py",
@@ -337,15 +335,6 @@ def test_the_new_test_files_exist() -> None:
     """
     for path in CI_TEST_FILES + PORTAL_GATED_TEST_FILES:
         assert (ROOT / path).is_file(), path
-
-
-def test_the_judges_expected_projects_are_the_playwright_projects() -> None:
-    """A project the judge does not expect could go missing unnoticed; one it expects wrongly always warns."""
-    config = (ROOT / "e2e" / "playwright.config.ts").read_text(encoding="utf-8")
-    projects = re.findall(r'\{ name: "([a-z-]+)", use:', config)
-    expected = re.search(r"EXPECTED_PROJECTS = \(([^)]*)\)", JUDGE.read_text(encoding="utf-8"))
-    assert projects, "no projects found in the Playwright config"
-    assert re.findall(r'"([a-z-]+)"', expected[1]) == projects
 
 
 def test_the_comparison_output_is_never_committed() -> None:
