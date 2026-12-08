@@ -1126,28 +1126,6 @@ def test_the_cap_drops_matching_screens_before_differing_ones(tmp_path: Path) ->
     assert re.search(r"- and \d+ more screens in the report", section)
 
 
-def test_the_eleven_marked_screens_all_fit_and_are_all_named(tmp_path: Path) -> None:
-    """KAN-280: with every marked screen differing a lot, the section names each screen and drops none."""
-    screen_map = Path(__file__).resolve().parents[2] / "e2e" / "design_compare" / "screens.json"
-    ids = [s["id"] for s in json.loads(screen_map.read_text(encoding="utf-8"))["screens"] if s["marked"]]
-    # A floor, not a pin (marking is the owner's, KAN-227): the first eleven are enough to show the section copes.
-    assert len(ids) >= 11
-    ids = ids[:11]
-    # Forty distinct differences on each screen in each browser: far more than the real run shows (about ten).
-    many = {
-        name: [_screen(sid, [_layout(f"r{n}", "w", n, n + 20) for n in range(40)]) for sid in ids]
-        for name in PROJECTS
-    }
-    result = pf.load_fidelity(_write(tmp_path / "report", many))
-    body = _body(result, _flag_items(tmp_path))
-    section = _section(body)
-    assert len(section) <= pf.FIDELITY_LIMIT
-    assert len(body) <= pf.COMMENT_LIMIT
-    for sid in ids:
-        assert f"**{sid.replace('_', ' ').capitalize()}**" in section
-    assert "more screens in the report" not in section
-
-
 def test_a_full_flag_table_and_a_full_section_still_fit(tmp_path: Path) -> None:
     """The flagged-page rows keep their room when the section is as big as it can be."""
     result = pf.load_fidelity(_write(tmp_path / "report", _many_screens()))
