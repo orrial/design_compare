@@ -250,24 +250,19 @@ sink and would fail every render, and a
 second engine must re-measure everything (v1 is Chromium, R-B2). The real
 runtime's silence at the sink joins DC-10's smoke.
 
-**Where this still falls short of R-B1's letter** (open for the owner;
-the master wording is not amended): R-B1 says embedded resources are
-served by their *normalized* ids, but a served page asks by the raw
-nested-manifest UUIDs its own markup carries (the `dc-res-N-K`
-placeholders are digest-side only), so the renderer answers those —
-DC-11 comment 12663 says "normalized blob id", which this reads as the
-blob's id inside its page, a reading the owner has not confirmed and
-DC-10's smoke checks against the real runtime; a request caught only by the sink is
-named by host, not URL, for HTTPS and WSS, and loses the jsdelivr
-message; an embedded resource asked for past routing (by a shared worker
-or an audio-worklet module, say) fails the run instead of being served; a
-WebRTC attempt is recorded by the API's name, not a URL, and fails the
-run even if it would have contacted nobody; and two attempts leave no
-record — a `favicon.ico` asked by a dedicated worker or a popup (a shared
-worker's lands in the sink), and WebTransport inside a worker. In both unrecorded cases nothing reaches the network (a dropped
-request, a failed connection), but the run does not go red. The
-consequence for the collector port (M3b): the design side comes with its
-own context, apart from the app page's.
+**Where this still falls short of R-B1's letter** (DC-36 corrected the
+master wording; the items below remain open): a request caught only by
+the sink is named by host, not URL, for HTTPS and WSS, and loses the
+jsdelivr message; an embedded resource asked for past routing (by a
+shared worker or an audio-worklet module, say) fails the run instead of
+being served; a WebRTC attempt is recorded by the API's name, not a URL,
+and fails the run even if it would have contacted nobody; and two attempts
+leave no record — a `favicon.ico` asked by a dedicated worker or a popup
+(a shared worker's lands in the sink), and WebTransport inside a worker.
+In both unrecorded cases nothing reaches the network (a dropped request, a
+failed connection), but the run does not go red. The consequence for the
+collector port (M3b): the design side comes with its own context, apart
+from the app page's.
 
 **The font source (R-B3) is one `fonts.css` plus a `files/` folder.**
 The CSS names each pinned URL in exactly one `@font-face` rule, with
@@ -1769,9 +1764,9 @@ Chromium on Windows):
 - A normal render asks for **no** embedded file over the network: the page
   unpacks its own `__bundler` sections in the browser and loads them from
   `blob:` URLs. The renderer's raw-id answer is a fallback, used when the
-  page's own copy of its runtime script is missing. R-B1's "served by their
-  normalized ids" therefore describes a path a healthy render never takes;
-  the master wording is the owner's to change.
+  page's own copy of its runtime script is missing. R-B1 originally said
+  "served by their normalized ids"; the master wording was corrected by
+  DC-36 to reflect the blob: URL normal path and the UUID fallback.
 - Nothing was refused and nothing reached the proxy sink.
 - With the embedded React or ReactDOM removed, the runtime asks jsdelivr,
   the request is refused with the message that blob serving broke, and
