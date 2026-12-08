@@ -1,0 +1,22 @@
+{
+  "action": "added",
+  "installation": {
+    "id": 12,
+    "account": {"login": "orrial", "type": "Organization"},
+    "repository_selection": "selected"
+  },
+  "repository_selection": "selected",
+  "repositories_added": [
+    {
+      "id": 502,
+      "name": "second",
+      "full_name": "orrial/second",
+      "default_branch": "trunk",
+      "fork": false,
+      "private": true
+    }
+  ],
+  "repositories_removed": [],
+  "requester": {"login": "org-owner", "type": "User"},
+  "sender": {"login": "org-owner", "type": "User"}
+}

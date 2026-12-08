@@ -1,0 +1,285 @@
+{
+  "schema_version": 3,
+  "as_of": "2026-12-01",
+  "measure_dir_found": true,
+  "projects": [
+    "chromium"
+  ],
+  "projects_missing": [],
+  "status_counts": {
+    "marked": 1,
+    "not_marked": 1,
+    "no_counterpart": 1
+  },
+  "convergence": [
+    {
+      "title": "Alpha screen",
+      "status": "differs"
+    },
+    {
+      "title": "Beta screen",
+      "status": "not measured"
+    },
+    {
+      "title": "Alpha screen",
+      "state": [
+        {
+          "select": "Alpha"
+        }
+      ],
+      "status": "not measured"
+    }
+  ],
+  "staleness": [
+    {
+      "canvas": "sample-canvas",
+      "refresh_manifest_path": "refresh-manifests/sample-canvas.json",
+      "refresh_manifest": "missing",
+      "line": "sample-canvas: export age unknown: no refresh manifest at refresh-manifests/sample-canvas.json"
+    }
+  ],
+  "compared": 1,
+  "not_compared": 0,
+  "errors": 0,
+  "findings": 8,
+  "coverage": {
+    "lowest": 10.1,
+    "highest": 10.1
+  },
+  "tokens": {
+    "freshness": "unknown",
+    "compared": {
+      "colours": 1,
+      "font_families": 0,
+      "text_styles": 0
+    },
+    "not_compared": [
+      {
+        "title": "Alpha screen",
+        "kinds": [
+          "font_families"
+        ],
+        "reason": "the design system lists no font families"
+      },
+      {
+        "title": "Alpha screen",
+        "kinds": [
+          "text_styles"
+        ],
+        "reason": "the design system lists no text styles"
+      }
+    ],
+    "drift": [
+      {
+        "kind": "text_colour",
+        "value": "rgb(0, 0, 0)",
+        "count": 3,
+        "screens": [
+          {
+            "title": "Alpha screen",
+            "count": 3,
+            "example": "h1"
+          }
+        ],
+        "screens_left_out": 0
+      },
+      {
+        "kind": "text_colour",
+        "value": "rgb(0, 0, 238)",
+        "count": 2,
+        "screens": [
+          {
+            "title": "Alpha screen",
+            "count": 2,
+            "example": "a"
+          }
+        ],
+        "screens_left_out": 0
+      }
+    ],
+    "drift_left_out": 0,
+    "not_compared_left_out": 0,
+    "values_left_out": 0,
+    "elements_left_out": 0
+  },
+  "screens": {
+    "chromium": [
+      {
+        "title": "Alpha screen",
+        "verdict": "differs",
+        "findings": [
+          {
+            "kind": "layout",
+            "region": "header",
+            "label": "Header",
+            "axis": "w",
+            "design": 1248,
+            "app": 1264,
+            "delta": 16,
+            "tolerance": 12,
+            "text": "width is 1248 in the design and 1264 on the page (+16 px)"
+          },
+          {
+            "kind": "layout",
+            "region": "card",
+            "label": "Content card",
+            "axis": "w",
+            "design": 1248,
+            "app": 1264,
+            "delta": 16,
+            "tolerance": 8,
+            "text": "width is 1248 in the design and 1264 on the page (+16 px)"
+          },
+          {
+            "kind": "layout",
+            "region": "badge",
+            "label": "Status badge",
+            "axis": "y",
+            "design": 75.16,
+            "app": 113.88,
+            "delta": 38.72,
+            "tolerance": 8,
+            "text": "top edge is 75.16 in the design and 113.88 on the page (+38.72 px)"
+          },
+          {
+            "kind": "layout",
+            "region": "badge",
+            "label": "Status badge",
+            "axis": "w",
+            "design": 1248,
+            "app": 42.66,
+            "delta": -1205.34,
+            "tolerance": 8,
+            "text": "width is 1248 in the design and 42.66 on the page (-1205.34 px)"
+          },
+          {
+            "kind": "layout",
+            "region": "body_text",
+            "label": "Body text",
+            "axis": "w",
+            "design": 1248,
+            "app": 1264,
+            "delta": 16,
+            "tolerance": 8,
+            "text": "width is 1248 in the design and 1264 on the page (+16 px)"
+          },
+          {
+            "kind": "layout",
+            "region": "nav_list",
+            "label": "Menu list",
+            "axis": "y",
+            "design": 0,
+            "app": 131.88,
+            "delta": 131.88,
+            "tolerance": 8,
+            "text": "top edge is 0 in the design and 131.88 on the page (+131.88 px)"
+          },
+          {
+            "kind": "layout",
+            "region": "nav_list",
+            "label": "Menu list",
+            "axis": "w",
+            "design": 1280,
+            "app": 1264,
+            "delta": -16,
+            "tolerance": 8,
+            "text": "width is 1280 in the design and 1264 on the page (-16 px)"
+          },
+          {
+            "kind": "layout",
+            "region": "nav_list",
+            "label": "Menu list",
+            "axis": "h",
+            "design": 121.16,
+            "app": 18,
+            "delta": -103.16,
+            "tolerance": 8,
+            "text": "height is 121.16 in the design and 18 on the page (-103.16 px)"
+          }
+        ],
+        "blocks": {
+          "design": {
+            "coverage": 16.8,
+            "unlisted": [],
+            "truncated": 0,
+            "page_height": 720.0
+          },
+          "app": {
+            "coverage": 10.1,
+            "unlisted": [],
+            "truncated": 0,
+            "page_height": 720.0
+          }
+        },
+        "texts": {
+          "design": [],
+          "app": [
+            {
+              "text": "alpha",
+              "region": null
+            }
+          ],
+          "design_hidden": 1,
+          "app_hidden": 0,
+          "design_truncated": 0,
+          "app_truncated": 0
+        },
+        "regions": [
+          {
+            "name": "header",
+            "label": "Header",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          },
+          {
+            "name": "card",
+            "label": "Content card",
+            "checked": [
+              "left edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          },
+          {
+            "name": "badge",
+            "label": "Status badge",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height"
+            ]
+          },
+          {
+            "name": "body_text",
+            "label": "Body text",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          },
+          {
+            "name": "nav_list",
+            "label": "Menu list",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

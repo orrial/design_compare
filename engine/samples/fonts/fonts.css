@@ -1,0 +1,8 @@
+/* The sample project's font source (R-B3): one @font-face rule per pinned
+   URL, with src set to the exact Google-Fonts URL the sample pages
+   reference and the woff2 under files/ named by the URL's last path
+   segment. See README.md beside this file. */
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("https://fonts.gstatic.com/s/schibstedgrotesk/v1/example-Regular.woff2") format("woff2");
+}

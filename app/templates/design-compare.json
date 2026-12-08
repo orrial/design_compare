@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "design_export_path": "design-export",
+  "map_path": "map.json",
+  "route_manifest_path": "routes.json",
+  "persona_list_path": "personas.json",
+  "app_start_command": "REPLACE-ME: the command that starts your app in the foreground",
+  "app_origin": "REPLACE-ME: the address your app answers on, for example http://127.0.0.1:3000",
+  "login_storage_state_paths": {
+    "active": "login-states/active.json"
+  },
+  "font_source": "fonts",
+  "browser_projects": ["chromium"]
+}

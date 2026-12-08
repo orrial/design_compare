@@ -1,0 +1,38 @@
+# design-compare: checks a pull request against the design export.
+# The design-compare app starts this workflow for each pull request. The engine
+# on the "uses" line is pinned to one commit and changes only when you edit it.
+name: design-compare
+
+run-name: design-compare PR ${{ inputs.pull_request_number }} at ${{ inputs.pull_request_head_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      installation_id:
+        description: The app installation the run is for.
+        required: true
+        type: string
+      repository:
+        description: This repository, as owner/repo.
+        required: true
+        type: string
+      pull_request_number:
+        description: The pull request number.
+        required: true
+        type: string
+      pull_request_head_sha:
+        description: The pull request head commit to check.
+        required: true
+        type: string
+
+jobs:
+  design-compare:
+    permissions:
+      contents: read
+    cache-mode: none
+    uses: __ENGINE_REPOSITORY__/.github/workflows/design-compare.yml@__ENGINE_SHA__
+    with:
+      installation_id: ${{ inputs.installation_id }}
+      repository: ${{ inputs.repository }}
+      pull_request_number: ${{ inputs.pull_request_number }}
+      pull_request_head_sha: ${{ inputs.pull_request_head_sha }}

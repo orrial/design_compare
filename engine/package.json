@@ -1,0 +1,14 @@
+{
+  "name": "design-compare-engine-render",
+  "private": true,
+  "description": "The engine's browser half (DC-11 renderer, DC-13 measuring): engine/render.ts, engine/measure.ts and their Chromium specs.",
+  "scripts": {
+    "test": "playwright test",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.0",
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2"
+  }
+}

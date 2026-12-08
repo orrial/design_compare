@@ -1,0 +1,21 @@
+{
+  "url": "https://github.com/orrial/design_compare",
+  "description": "Compares a project's implemented web site against its Claude design artifacts; advisory findings only.",
+  "public": false,
+  "redirect_url": "http://127.0.0.1:8799/registered",
+  "hook_attributes": {
+    "url": "https://placeholder.invalid/webhook",
+    "active": true
+  },
+  "default_events": [
+    "pull_request",
+    "workflow_run"
+  ],
+  "default_permissions": {
+    "contents": "write",
+    "actions": "write",
+    "pull_requests": "write",
+    "workflows": "write",
+    "issues": "write"
+  }
+}

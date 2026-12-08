@@ -1,0 +1,20 @@
+{
+  "action": "created",
+  "installation": {
+    "id": 12,
+    "account": {"login": "orrial", "type": "Organization"},
+    "repository_selection": "selected"
+  },
+  "repositories": [
+    {
+      "id": 501,
+      "name": "project",
+      "full_name": "orrial/project",
+      "default_branch": "main",
+      "fork": false,
+      "private": true
+    }
+  ],
+  "requester": null,
+  "sender": {"login": "org-owner", "type": "User"}
+}

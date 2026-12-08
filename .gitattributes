@@ -1,0 +1,9 @@
+# The pinned sample run (DC-22, R-G3) is compared byte for byte, so the sample's
+# inputs and the recorded outputs are the same bytes on every machine: LF, never
+# the CRLF a Windows checkout converts to. text=auto leaves anything git sees as
+# binary alone; the two binary kinds are named anyway, so a font or a picture is
+# never rewritten whatever git guesses.
+engine/samples/** text=auto eol=lf
+tests/fixtures/** text=auto eol=lf
+*.woff2 binary
+*.png binary

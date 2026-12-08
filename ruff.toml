@@ -1,0 +1,28 @@
+# The engine's lint gate (DC-22, M6c). Run exactly as CI does:
+#   pip install ruff==0.17.0 && ruff check .
+# The rule set is stated, never inherited: ruff 0.17.0 changed its defaults
+# once already (118 findings here under them, mostly taste). A gate that fails
+# on taste gets switched off, so this one fails on mistakes. Reasons for each
+# choice: docs/SYSTEM_DESIGN-design-compare.md, section "M6c". Grow the set
+# one rule per change, fixing what it finds in the same change.
+target-version = "py311"
+
+# reference/ holds archived copies of the predecessor's files, not live code.
+extend-exclude = ["reference"]
+
+[lint]
+select = [
+    "E4",     # import mistakes
+    "E7",     # statement mistakes (comparisons to None, bare except, ...)
+    "E9",     # syntax and I/O errors
+    "F",      # pyflakes: undefined names, unused imports and variables
+    "B",      # bugbear: likely bugs
+    "RUF015", # a list built only to take its first item
+    "SIM102", # nested ifs that one condition says better
+    "UP012",  # a needless .encode("utf-8")
+]
+ignore = [
+    # zip() without strict=: every call site pairs two lists built to the same
+    # length on purpose; strict=True would only change how a mistake fails.
+    "B905",
+]

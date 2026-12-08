@@ -1,0 +1,205 @@
+# The reusable workflow a project's pull request calls (DC-21, M6b; R-G1, R-G2).
+# It runs on the installer's Actions at the commit the caller pinned, and it
+# executes the pull request's app, so it holds no secret, writes no cache and
+# can only read. Rules and their reasons: docs/SYSTEM_DESIGN-design-compare.md,
+# section "M6b"; the contract test keeps this file to them.
+name: design-compare
+
+on:
+  workflow_call:
+    inputs:
+      installation_id:
+        description: The app installation the run is for.
+        required: true
+        type: string
+      repository:
+        description: The project repository, as owner/repo.
+        required: true
+        type: string
+      pull_request_number:
+        description: The pull request number.
+        required: true
+        type: string
+      pull_request_head_sha:
+        description: The pull request head commit to check.
+        required: true
+        type: string
+      project_path:
+        description: The folder in the project that holds design-compare.json.
+        required: false
+        type: string
+        default: "."
+
+permissions:
+  contents: read
+
+cache-mode: none
+
+jobs:
+  compare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    # One group per pull request, declared only here so no caller can weaken it.
+    concurrency:
+      group: design-compare-pr-${{ inputs.pull_request_number }}
+      cancel-in-progress: true
+    steps:
+      # First and always: a run that fails later must still be traceable to its pull request.
+      - name: Write the correlation record
+        if: always()
+        env:
+          DC_INPUT_INSTALLATION_ID: ${{ inputs.installation_id }}
+          DC_INPUT_REPOSITORY: ${{ inputs.repository }}
+          DC_INPUT_PULL_REQUEST_NUMBER: ${{ inputs.pull_request_number }}
+          DC_INPUT_PULL_REQUEST_HEAD_SHA: ${{ inputs.pull_request_head_sha }}
+          DC_INPUT_PROJECT_PATH: ${{ inputs.project_path }}
+          DC_ENGINE_REPOSITORY: ${{ job.workflow_repository }}
+          DC_ENGINE_SHA: ${{ job.workflow_sha }}
+          DC_RUN_ID: ${{ github.run_id }}
+          DC_RUN_ATTEMPT: ${{ github.run_attempt }}
+          DC_CORRELATION_RECORD: ${{ runner.temp }}/design-compare/correlation.json
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+
+          names = ("installation_id", "repository", "pull_request_number", "pull_request_head_sha", "project_path")
+          inputs = {name: os.environ[f"DC_INPUT_{name.upper()}"] for name in names}
+          record = {
+              "schema_version": 1,
+              **{name: inputs[name] for name in names[:4]},
+              "inputs": inputs,
+              "engine": {"repository": os.environ["DC_ENGINE_REPOSITORY"], "sha": os.environ["DC_ENGINE_SHA"]},
+              "run": {"id": int(os.environ["DC_RUN_ID"]), "attempt": int(os.environ["DC_RUN_ATTEMPT"])},
+          }
+          path = os.environ["DC_CORRELATION_RECORD"]
+          os.makedirs(os.path.dirname(path), exist_ok=True)
+          with open(path, "w", encoding="utf-8") as handle:
+              json.dump(record, handle, indent=2)
+              handle.write("\n")
+
+          # Validate only after writing: a rejected run must still be correlatable.
+          rules = {
+              "installation_id": (r".+", "a non-empty value"),
+              "repository": (r".+", "a non-empty value"),
+              "pull_request_number": (r"[0-9]+", "decimal digits"),
+              "pull_request_head_sha": (r"[0-9a-fA-F]{40}", "40 hex characters"),
+          }
+          for name, (pattern, expected) in rules.items():
+              if not re.fullmatch(pattern, inputs[name]):
+                  sys.exit(f"design-compare: input {name} must be {expected}, got {inputs[name]!r}")
+          PY
+
+      - name: Upload the correlation record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: design-compare-correlation
+          path: ${{ runner.temp }}/design-compare/correlation.json
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Check out the engine at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: design-compare-engine
+          persist-credentials: false
+
+      - name: Check out the pull request head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.pull_request_head_sha }}
+          path: project
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # The measuring stage's toolchain (DC-13): Node and the browser the
+      # collector drives, installed in the engine's own folder. No cache:
+      # this workflow's cache-mode is none.
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "24"
+
+      - name: Install the engine's browser dependencies
+        working-directory: design-compare-engine/engine
+        run: npm ci --no-audit --no-fund
+
+      - name: Install the measuring browser
+        working-directory: design-compare-engine/engine
+        run: npx playwright install --with-deps chromium
+
+      # Anything the run must generate for the config belongs before this step;
+      # only the result uploads follow it.
+      #
+      # The app's user (DC-34): the pull request's code runs as dcapp, a plain
+      # user without sudo rights, so it cannot reach the engine's files,
+      # processes or the results folder — it gets the project checkout, and
+      # nothing else. The engine hands the user to itself through DC_APP_USER.
+      - name: Prepare the app's user
+        run: |
+          sudo useradd -m dcapp
+          sudo chown -R dcapp:dcapp "$GITHUB_WORKSPACE/project"
+          sudo chmod 700 "$RUNNER_TEMP/design-compare"
+
+      - name: Run the engine
+        id: engine
+        working-directory: project/${{ inputs.project_path }}
+        # The results stay outside the project folder.
+        env:
+          # The machine marker's values (DC-16, M4b): the comment the receiver
+          # posts opens with them, so it can update its comment in place. The
+          # contract test pins this mapping literally.
+          DC_VERDICT_INSTALLATION_ID: ${{ inputs.installation_id }}
+          DC_VERDICT_REPOSITORY: ${{ inputs.repository }}
+          DC_VERDICT_PULL_REQUEST_NUMBER: ${{ inputs.pull_request_number }}
+          DC_VERDICT_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # Run the pull request's app as the user prepared above (DC-34).
+          DC_APP_USER: dcapp
+        run: python "$GITHUB_WORKSPACE/design-compare-engine/engine/run.py" --measure-dir "$RUNNER_TEMP/design-compare/measure" --out-dir "$RUNNER_TEMP/design-compare/report"
+
+      # The hand-over (DC-32): one named file per artifact, never a folder, since
+      # the pull request's app can write there. The app can no longer rewrite the
+      # verdict inputs or the results folder (DC-34's user wall and snapshot), but
+      # it still shapes what its own app served, so every reader treats these
+      # files as untrusted. After a failed engine step whatever
+      # exists is uploaded and a missing file adds no second error; after a
+      # successful one a missing file fails the run.
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: design-compare-report
+          path: ${{ runner.temp }}/design-compare/report/design-report.html
+          if-no-files-found: ${{ steps.engine.outcome == 'success' && 'error' || 'ignore' }}
+          overwrite: true
+          retention-days: 14
+
+      - name: Upload the comment
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: design-compare-comment
+          path: ${{ runner.temp }}/design-compare/report/comment.md
+          if-no-files-found: ${{ steps.engine.outcome == 'success' && 'error' || 'ignore' }}
+          overwrite: true
+          retention-days: 14
+
+      - name: Upload the fidelity data
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: design-compare-fidelity
+          path: ${{ runner.temp }}/design-compare/report/fidelity.json
+          if-no-files-found: ${{ steps.engine.outcome == 'success' && 'error' || 'ignore' }}
+          overwrite: true
+          retention-days: 14

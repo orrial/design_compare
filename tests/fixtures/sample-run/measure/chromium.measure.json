@@ -1,0 +1,154 @@
+{
+  "schema": 2,
+  "project": "chromium",
+  "screens": [
+    {
+      "title": "Alpha screen",
+      "status": "measured",
+      "design": {
+        "regions": {
+          "header": {
+            "box": {
+              "x": 16,
+              "y": 32.08,
+              "w": 1248,
+              "h": 27
+            },
+            "bg": null,
+            "border": null
+          },
+          "card": {
+            "box": {
+              "x": 16,
+              "y": 75.16,
+              "w": 1248,
+              "h": 16
+            },
+            "bg": null,
+            "border": null
+          },
+          "badge": {
+            "box": {
+              "x": 16,
+              "y": 75.16,
+              "w": 1248,
+              "h": 16
+            },
+            "bg": null,
+            "border": null
+          },
+          "body_text": {
+            "box": {
+              "x": 16,
+              "y": 75.16,
+              "w": 1248,
+              "h": 16
+            },
+            "bg": null,
+            "border": null
+          },
+          "nav_list": {
+            "box": {
+              "x": 0,
+              "y": 0,
+              "w": 1280,
+              "h": 121.16
+            },
+            "bg": null,
+            "border": null,
+            "children": 2
+          }
+        },
+        "blocks": [],
+        "page_box": {
+          "w": 1280,
+          "h": 720
+        },
+        "truncated": 0,
+        "texts": {
+          "screen": [
+            {
+              "text": "{{ content.heading }}",
+              "region": "nav_list"
+            }
+          ],
+          "truncated": 0
+        }
+      },
+      "app": {
+        "regions": {
+          "header": {
+            "box": {
+              "x": 8,
+              "y": 21.44,
+              "w": 1264,
+              "h": 37
+            },
+            "bg": null,
+            "border": null
+          },
+          "card": {
+            "box": {
+              "x": 8,
+              "y": 79.88,
+              "w": 1264,
+              "h": 18
+            },
+            "bg": null,
+            "border": null
+          },
+          "badge": {
+            "box": {
+              "x": 8,
+              "y": 113.88,
+              "w": 42.66,
+              "h": 17
+            },
+            "bg": null,
+            "border": null
+          },
+          "body_text": {
+            "box": {
+              "x": 8,
+              "y": 79.88,
+              "w": 1264,
+              "h": 18
+            },
+            "bg": null,
+            "border": null
+          },
+          "nav_list": {
+            "box": {
+              "x": 8,
+              "y": 131.88,
+              "w": 1264,
+              "h": 18
+            },
+            "bg": null,
+            "border": null,
+            "children": 2
+          }
+        },
+        "blocks": [],
+        "page_box": {
+          "w": 1280,
+          "h": 720
+        },
+        "truncated": 0,
+        "texts": {
+          "screen": [
+            {
+              "text": "alpha",
+              "region": null
+            }
+          ],
+          "truncated": 0
+        }
+      },
+      "images": {
+        "design": "chromium-alpha-screen-93a0e8a4-design.png",
+        "app": "chromium-alpha-screen-499befa9-app.png"
+      }
+    }
+  ]
+}

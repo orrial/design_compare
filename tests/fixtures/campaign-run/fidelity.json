@@ -1,0 +1,535 @@
+{
+  "schema_version": 3,
+  "as_of": "2026-12-01",
+  "measure_dir_found": true,
+  "projects": [
+    "chromium"
+  ],
+  "projects_missing": [],
+  "status_counts": {
+    "marked": 4,
+    "not_marked": 0,
+    "no_counterpart": 0
+  },
+  "convergence": [
+    {
+      "title": "Control",
+      "status": "no differences in the measured part"
+    },
+    {
+      "title": "Move",
+      "status": "differs"
+    },
+    {
+      "title": "Item count",
+      "status": "differs"
+    },
+    {
+      "title": "Background",
+      "status": "differs"
+    }
+  ],
+  "staleness": [
+    {
+      "canvas": "campaign-canvas",
+      "refresh_manifest_path": "refresh-manifests/campaign-canvas.json",
+      "refresh_manifest": "missing",
+      "line": "campaign-canvas: export age unknown: no refresh manifest at refresh-manifests/campaign-canvas.json"
+    }
+  ],
+  "compared": 4,
+  "not_compared": 0,
+  "errors": 0,
+  "findings": 5,
+  "coverage": {
+    "lowest": 14.3,
+    "highest": 14.3
+  },
+  "tokens": {
+    "freshness": "unknown",
+    "compared": {
+      "colours": 4,
+      "font_families": 0,
+      "text_styles": 0
+    },
+    "not_compared": [
+      {
+        "title": "Control",
+        "kinds": [
+          "font_families"
+        ],
+        "reason": "the design system lists no font families"
+      },
+      {
+        "title": "Control",
+        "kinds": [
+          "text_styles"
+        ],
+        "reason": "the design system lists no text styles"
+      },
+      {
+        "title": "Move",
+        "kinds": [
+          "font_families"
+        ],
+        "reason": "the design system lists no font families"
+      },
+      {
+        "title": "Move",
+        "kinds": [
+          "text_styles"
+        ],
+        "reason": "the design system lists no text styles"
+      },
+      {
+        "title": "Item count",
+        "kinds": [
+          "font_families"
+        ],
+        "reason": "the design system lists no font families"
+      },
+      {
+        "title": "Item count",
+        "kinds": [
+          "text_styles"
+        ],
+        "reason": "the design system lists no text styles"
+      },
+      {
+        "title": "Background",
+        "kinds": [
+          "font_families"
+        ],
+        "reason": "the design system lists no font families"
+      },
+      {
+        "title": "Background",
+        "kinds": [
+          "text_styles"
+        ],
+        "reason": "the design system lists no text styles"
+      }
+    ],
+    "drift": [
+      {
+        "kind": "text_colour",
+        "value": "rgb(0, 0, 0)",
+        "count": 25,
+        "screens": [
+          {
+            "title": "Control",
+            "count": 6,
+            "example": "h1"
+          },
+          {
+            "title": "Move",
+            "count": 6,
+            "example": "h1"
+          },
+          {
+            "title": "Item count",
+            "count": 7,
+            "example": "h1"
+          },
+          {
+            "title": "Background",
+            "count": 6,
+            "example": "h1"
+          }
+        ],
+        "screens_left_out": 0
+      },
+      {
+        "kind": "background_colour",
+        "value": "rgb(232, 240, 254)",
+        "count": 3,
+        "screens": [
+          {
+            "title": "Control",
+            "count": 1,
+            "example": "section"
+          },
+          {
+            "title": "Move",
+            "count": 1,
+            "example": "section"
+          },
+          {
+            "title": "Item count",
+            "count": 1,
+            "example": "section"
+          }
+        ],
+        "screens_left_out": 0
+      },
+      {
+        "kind": "background_colour",
+        "value": "rgb(255, 235, 238)",
+        "count": 1,
+        "screens": [
+          {
+            "title": "Background",
+            "count": 1,
+            "example": "section"
+          }
+        ],
+        "screens_left_out": 0
+      },
+      {
+        "kind": "border_colour",
+        "value": "rgb(26, 115, 232)",
+        "count": 4,
+        "screens": [
+          {
+            "title": "Control",
+            "count": 1,
+            "example": "section"
+          },
+          {
+            "title": "Move",
+            "count": 1,
+            "example": "section"
+          },
+          {
+            "title": "Item count",
+            "count": 1,
+            "example": "section"
+          },
+          {
+            "title": "Background",
+            "count": 1,
+            "example": "section"
+          }
+        ],
+        "screens_left_out": 0
+      }
+    ],
+    "drift_left_out": 0,
+    "not_compared_left_out": 0,
+    "values_left_out": 0,
+    "elements_left_out": 0
+  },
+  "screens": {
+    "chromium": [
+      {
+        "title": "Control",
+        "verdict": "match",
+        "findings": [],
+        "blocks": {
+          "design": {
+            "coverage": 14.3,
+            "unlisted": [],
+            "truncated": 0,
+            "page_height": 720.0
+          },
+          "app": {
+            "coverage": 14.3,
+            "unlisted": [],
+            "truncated": 0,
+            "page_height": 720.0
+          }
+        },
+        "regions": [
+          {
+            "name": "header",
+            "label": "Header",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          },
+          {
+            "name": "card",
+            "label": "Content card",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          },
+          {
+            "name": "list",
+            "label": "Item list",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour",
+              "item count"
+            ]
+          },
+          {
+            "name": "footer",
+            "label": "Footer note",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Move",
+        "verdict": "differs",
+        "findings": [
+          {
+            "kind": "layout",
+            "region": "card",
+            "label": "Content card",
+            "axis": "x",
+            "design": 16,
+            "app": 40,
+            "delta": 24,
+            "tolerance": 8,
+            "text": "left edge is 16 in the design and 40 on the page (+24 px)"
+          }
+        ],
+        "blocks": {
+          "design": {
+            "coverage": 14.3,
+            "unlisted": [],
+            "truncated": 0,
+            "page_height": 720.0
+          },
+          "app": {
+            "coverage": 14.3,
+            "unlisted": [],
+            "truncated": 0,
+            "page_height": 720.0
+          }
+        },
+        "regions": [
+          {
+            "name": "header",
+            "label": "Header",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          },
+          {
+            "name": "card",
+            "label": "Content card",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          },
+          {
+            "name": "list",
+            "label": "Item list",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour",
+              "item count"
+            ]
+          },
+          {
+            "name": "footer",
+            "label": "Footer note",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Item count",
+        "verdict": "differs",
+        "findings": [
+          {
+            "kind": "layout",
+            "region": "list",
+            "label": "Item list",
+            "axis": "h",
+            "design": 72,
+            "app": 96,
+            "delta": 24,
+            "tolerance": 8,
+            "text": "height is 72 in the design and 96 on the page (+24 px)"
+          },
+          {
+            "kind": "count",
+            "region": "list",
+            "label": "Item list",
+            "design": 3,
+            "app": 4,
+            "text": "3 items in the design and 4 on the page"
+          },
+          {
+            "kind": "layout",
+            "region": "footer",
+            "label": "Footer note",
+            "axis": "y",
+            "design": 216,
+            "app": 240,
+            "delta": 24,
+            "tolerance": 8,
+            "text": "top edge is 216 in the design and 240 on the page (+24 px)"
+          }
+        ],
+        "blocks": {
+          "design": {
+            "coverage": 14.3,
+            "unlisted": [],
+            "truncated": 0,
+            "page_height": 720.0
+          },
+          "app": {
+            "coverage": 15.9,
+            "unlisted": [],
+            "truncated": 0,
+            "page_height": 720.0
+          }
+        },
+        "regions": [
+          {
+            "name": "header",
+            "label": "Header",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          },
+          {
+            "name": "card",
+            "label": "Content card",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          },
+          {
+            "name": "list",
+            "label": "Item list",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour",
+              "item count"
+            ]
+          },
+          {
+            "name": "footer",
+            "label": "Footer note",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Background",
+        "verdict": "differs",
+        "findings": [
+          {
+            "kind": "colour",
+            "region": "card",
+            "label": "Content card",
+            "property": "bg",
+            "design": "rgb(232, 240, 254)",
+            "app": "rgb(255, 235, 238)",
+            "delta_e": 12.2,
+            "tolerance": 3.0,
+            "text": "background colour differs by \u0394E 12.2 (tolerance 3.0)"
+          }
+        ],
+        "blocks": {
+          "design": {
+            "coverage": 14.3,
+            "unlisted": [],
+            "truncated": 0,
+            "page_height": 720.0
+          },
+          "app": {
+            "coverage": 14.3,
+            "unlisted": [],
+            "truncated": 0,
+            "page_height": 720.0
+          }
+        },
+        "regions": [
+          {
+            "name": "header",
+            "label": "Header",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          },
+          {
+            "name": "card",
+            "label": "Content card",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          },
+          {
+            "name": "list",
+            "label": "Item list",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour",
+              "item count"
+            ]
+          },
+          {
+            "name": "footer",
+            "label": "Footer note",
+            "checked": [
+              "left edge",
+              "top edge",
+              "width",
+              "height",
+              "colour"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

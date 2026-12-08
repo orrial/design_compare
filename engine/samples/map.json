@@ -1,0 +1,112 @@
+{
+  "schema": 2,
+  "_comment": "Sample schema-2 screen map: synthetic only (R-I1); it is the contract test's real input. Field rules live in .requirements/20261127T134915Z_m3a_map_schema2/REQUIREMENTS.md; the decisions and their why live in docs/SYSTEM_DESIGN-design-compare.md, section 'M3a'. Screens are addressed by bundle page title (present in the design digest) plus an optional within-page state; `marked` is the OWNER's switch and only marked screens carry regions, ready, prepare and fonts_required. Tolerances are starting values (8 px / delta E 3.0); `null` switches an axis off and every switch-off carries a structured reason with a measured value and a date.",
+  "defaults": { "layout_px": 8, "delta_e": 3.0 },
+  "never_compared": [
+    {
+      "name": "sample_footer_note",
+      "label": "Footer note",
+      "reason": "The design prints a sample-data footnote the real page does not carry; the text check never reads it."
+    }
+  ],
+  "screens": [
+    {
+      "title": "Alpha screen",
+      "marked": true,
+      "route": "/alpha",
+      "origin": "seeded",
+      "persona": "active",
+      "navigation": false,
+      "reasons": {
+        "navigation": {
+          "measured": 9,
+          "date": "2026-11-07",
+          "text": "One-sided clicks — the design carries its state across clicks and the prototype's menu re-renders every block, so the click check reads prototype controls."
+        }
+      },
+      "prepare": ["#dc-root .sample-banner"],
+      "ready": "#dc-root main h1",
+      "fonts_required": ["400 14px \"Schibsted Grotesk\""],
+      "regions": [
+        {
+          "name": "header",
+          "label": "Header",
+          "design": "#dc-root main h1",
+          "app": "main h1",
+          "layout_px": 12
+        },
+        {
+          "name": "card",
+          "label": "Content card",
+          "design": "#dc-root main sc-if > p",
+          "app": "main > p",
+          "delta_e": 3.0,
+          "layout_px": { "x": 8, "y": null },
+          "relative_to": "header",
+          "reasons": {
+            "layout_px.y": {
+              "measured": 12,
+              "date": "2026-11-07",
+              "text": "The page's card sits 12 px lower under the taller real header; the row itself aligns, so y stays off until the header shrinks."
+            }
+          }
+        },
+        {
+          "name": "badge",
+          "label": "Status badge",
+          "design": "#dc-root main sc-if",
+          "app": "main .badge",
+          "colours": false,
+          "reasons": {
+            "colours": {
+              "measured": 9.7,
+              "date": "2026-11-07",
+              "text": "Delta E on the badge wrapper — the design paints a tint the page does not; off until the badge gets its final colour."
+            }
+          }
+        },
+        {
+          "name": "body_text",
+          "label": "Body text",
+          "design": "#dc-root main p",
+          "app": "main p",
+          "texts": false,
+          "reasons": {
+            "texts": {
+              "measured": 14,
+              "date": "2026-11-07",
+              "text": "One-sided strings — the design's sample copy differs by construction; off while the copy stays sample."
+            }
+          }
+        },
+        {
+          "name": "nav_list",
+          "label": "Menu list",
+          "design": "#dc-root x-dc main",
+          "app": "main nav",
+          "container": true,
+          "counts": false,
+          "reasons": {
+            "counts": {
+              "measured": 5,
+              "date": "2026-11-07",
+              "text": "Direct children in the design against 3 on the page — the prototype lists extra entries; off until the menus converge."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "title": "Beta screen",
+      "marked": false,
+      "route": "/beta?ref=docs",
+      "origin": "public"
+    },
+    {
+      "title": "Alpha screen",
+      "state": [{ "select": "Alpha" }],
+      "marked": false,
+      "no_counterpart": "No fixture customer is in the loading state; the active customer always has content rendered."
+    }
+  ]
+}
