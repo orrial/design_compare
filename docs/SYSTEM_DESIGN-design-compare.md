@@ -3315,7 +3315,8 @@ cases); poster tests for the line, the folding, the heading and the absent recor
 key and the quota table row; and the constant pins — text length 40 across the helper, the judge and DISPLAY's
 own cap; collected list 200 across the helper and the judge; shown list 40 across the judge and the plain layer —
 in `test_e2e_design_compare_render_contract.py` beside the existing `MAX_CHILDREN`/`MAX_BLOCKS` pins; and hand
-mutation checks recorded in the step notes. The report browser test is untouched:
+mutation checks recorded in the step notes. (DC-40: that suite and the design fixtures it reads are not
+carried in this public repo — the pins live in the full uml_tool checkout.) The report browser test is untouched:
 the list is static markup inside the existing section, guarded by the checks the page already has.
 
 **Where clicks lead (KAN-279, A15i).** The comparison has so far asked whether the real page *looks* like the design.

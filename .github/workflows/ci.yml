@@ -97,7 +97,6 @@ jobs:
             tests/unit/test_engine_measure.py \
             tests/integration/test_design_compare_workflow_contract.py \
             tests/integration/test_engine_measure_contract.py \
-            tests/integration/test_e2e_design_compare_render_contract.py \
             tests/integration/test_e2e_design_compare_ci_contract.py \
             tests/integration/test_app_manifest_contract.py \
             tests/integration/test_map_schema2_contract.py \

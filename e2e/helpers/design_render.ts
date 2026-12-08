@@ -32,7 +32,7 @@ export const PORTAL_STATIC_DIR = path.join(REPO_DIR, "services", "portal", "src"
 /**
  * The one Google Fonts stylesheet both design pages ask for. Matched in full, not by prefix, so a design
  * refresh that asks for another family is refused and named instead of being answered with the portal's
- * fonts (pinned equal to the design files by tests/integration/test_e2e_design_compare_render_contract.py).
+ * fonts (kept equal to the design files; the version-pin suite lives in the full uml_tool checkout).
  */
 export const FONT_STYLESHEET_URL =
   "https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap";
@@ -40,8 +40,9 @@ export const FONT_STYLESHEET_URL =
 /**
  * The three runtime files `support.js` asks `unpkg.com` for, and where the same
  * bytes sit in `e2e/node_modules`. The URLs must equal the ones in `support.js`
- * (pinned by tests/integration/test_e2e_design_compare_render_contract.py); the
- * browser's own integrity check proves the installed files are the right ones.
+ * (kept in sync with the design files; the version-pin suite lives in the full
+ * uml_tool checkout); the browser's own integrity check proves the installed
+ * files are the right ones.
  */
 export const RUNTIME_FILES: Readonly<Record<string, string>> = {
   "https://unpkg.com/react@18.3.1/umd/react.production.min.js": "react/umd/react.production.min.js",
