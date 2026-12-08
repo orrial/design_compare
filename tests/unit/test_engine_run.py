@@ -944,6 +944,65 @@ def test_main_probes_the_address_the_config_resolved_by_default(
     assert RUN.READY_SECONDS == 60.0
 
 
+def _capture_ready_budget(seen: list[float]) -> Callable[..., None]:
+    """Build an ``await_app`` stand-in that records the budget it is handed.
+
+    Args:
+        seen: The list the observed budgets are appended to.
+
+    Returns:
+        The stand-in, which delegates to the real gate unchanged.
+    """
+    original = RUN.await_app
+
+    def capturing(app: Any, *, address: Any, ready_seconds: float, probe: Any) -> None:
+        """Record the budget and delegate to the real gate.
+
+        Args:
+            app: The running app process.
+            address: The address to probe.
+            ready_seconds: The budget to record.
+            probe: The readiness probe.
+        """
+        seen.append(ready_seconds)
+        original(app, address=address, ready_seconds=ready_seconds, probe=probe)
+
+    return capturing
+
+
+def test_main_app_start_seconds_in_config_overrides_the_ready_budget(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When app_start_seconds is set in the config, await_app receives that value."""
+    command, _ = _live_app_command(tmp_path)
+    project = _make_project(tmp_path / "project", app_command=command)
+    # Patch app_start_seconds=90 into the config.
+    cfg_file = project / CFG.CONFIG_FILENAME
+    data = json.loads(cfg_file.read_text(encoding="utf-8"))
+    data["app_start_seconds"] = 90
+    cfg_file.write_text(json.dumps(data), encoding="utf-8")
+    seen: list[float] = []
+    monkeypatch.setattr(RUN, "await_app", _capture_ready_budget(seen))
+    argv = [str(project), *_run_folders(project)]
+    code = RUN.main(argv, probe=_probe_passing)
+    assert code == 0, capsys.readouterr().err
+    assert seen == [90.0]
+
+
+def test_main_absent_app_start_seconds_uses_the_caller_budget(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When app_start_seconds is absent, await_app receives the caller-supplied budget."""
+    command, _ = _live_app_command(tmp_path)
+    project = _make_project(tmp_path / "project", app_command=command)
+    seen: list[float] = []
+    monkeypatch.setattr(RUN, "await_app", _capture_ready_budget(seen))
+    argv = [str(project), *_run_folders(project)]
+    code = RUN.main(argv, ready_seconds=42.0, probe=_probe_passing)
+    assert code == 0, capsys.readouterr().err
+    assert seen == [42.0]
+
+
 def _break_project(project: Path, missing: str) -> None:
     """Remove one prerequisite from a project.
 
