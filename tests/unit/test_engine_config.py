@@ -613,3 +613,54 @@ def test_a_config_that_is_not_utf_8_fails_as_a_config_error(tmp_path: Path) -> N
     path.write_bytes(b'{"app_start_command": "caf\xe9"}')
     with pytest.raises(CFG.ConfigError, match="cannot read config file"):
         CFG.load_config(path)
+
+
+# F9 — app_start_seconds: optional positive integer for configurable app readiness window.
+
+
+def test_app_start_seconds_absent_loads_as_none(tmp_path: Path) -> None:
+    """A config without app_start_seconds loads with the field set to None."""
+    cfg = _load_project(tmp_path)
+    assert cfg.app_start_seconds is None
+
+
+def test_app_start_seconds_positive_loads(tmp_path: Path) -> None:
+    """A config with app_start_seconds set to 120 loads and the value is preserved."""
+    cfg = _load_project(tmp_path, dict(BASE_CONFIG, app_start_seconds=120))
+    assert cfg.app_start_seconds == 120
+
+
+def test_app_start_seconds_minimum_value_loads(tmp_path: Path) -> None:
+    """A config with app_start_seconds set to 1 (the minimum) loads successfully."""
+    cfg = _load_project(tmp_path, dict(BASE_CONFIG, app_start_seconds=1))
+    assert cfg.app_start_seconds == 1
+
+
+def test_app_start_seconds_zero_fails(tmp_path: Path) -> None:
+    """A config with app_start_seconds set to 0 fails naming the field."""
+    with pytest.raises(CFG.ConfigError, match="app_start_seconds"):
+        _load_project(tmp_path, dict(BASE_CONFIG, app_start_seconds=0))
+
+
+def test_app_start_seconds_negative_fails(tmp_path: Path) -> None:
+    """A config with app_start_seconds set to a negative value fails naming the field."""
+    with pytest.raises(CFG.ConfigError, match="app_start_seconds"):
+        _load_project(tmp_path, dict(BASE_CONFIG, app_start_seconds=-1))
+
+
+def test_app_start_seconds_string_fails(tmp_path: Path) -> None:
+    """A string where app_start_seconds belongs fails naming the field."""
+    with pytest.raises(CFG.ConfigError, match="app_start_seconds"):
+        _load_project(tmp_path, dict(BASE_CONFIG, app_start_seconds="120"))
+
+
+def test_app_start_seconds_float_fails(tmp_path: Path) -> None:
+    """A float where app_start_seconds belongs fails naming the field."""
+    with pytest.raises(CFG.ConfigError, match="app_start_seconds"):
+        _load_project(tmp_path, dict(BASE_CONFIG, app_start_seconds=1.5))
+
+
+def test_app_start_seconds_bool_fails(tmp_path: Path) -> None:
+    """A boolean where app_start_seconds belongs fails — bool is not an int here."""
+    with pytest.raises(CFG.ConfigError, match="app_start_seconds"):
+        _load_project(tmp_path, dict(BASE_CONFIG, app_start_seconds=True))

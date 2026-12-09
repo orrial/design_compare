@@ -250,24 +250,19 @@ sink and would fail every render, and a
 second engine must re-measure everything (v1 is Chromium, R-B2). The real
 runtime's silence at the sink joins DC-10's smoke.
 
-**Where this still falls short of R-B1's letter** (open for the owner;
-the master wording is not amended): R-B1 says embedded resources are
-served by their *normalized* ids, but a served page asks by the raw
-nested-manifest UUIDs its own markup carries (the `dc-res-N-K`
-placeholders are digest-side only), so the renderer answers those —
-DC-11 comment 12663 says "normalized blob id", which this reads as the
-blob's id inside its page, a reading the owner has not confirmed and
-DC-10's smoke checks against the real runtime; a request caught only by the sink is
-named by host, not URL, for HTTPS and WSS, and loses the jsdelivr
-message; an embedded resource asked for past routing (by a shared worker
-or an audio-worklet module, say) fails the run instead of being served; a
-WebRTC attempt is recorded by the API's name, not a URL, and fails the
-run even if it would have contacted nobody; and two attempts leave no
-record — a `favicon.ico` asked by a dedicated worker or a popup (a shared
-worker's lands in the sink), and WebTransport inside a worker. In both unrecorded cases nothing reaches the network (a dropped
-request, a failed connection), but the run does not go red. The
-consequence for the collector port (M3b): the design side comes with its
-own context, apart from the app page's.
+**Where this still falls short of R-B1's letter** (DC-36 corrected the
+master wording; the items below remain open): a request caught only by
+the sink is named by host, not URL, for HTTPS and WSS, and loses the
+jsdelivr message; an embedded resource asked for past routing (by a
+shared worker or an audio-worklet module, say) fails the run instead of
+being served; a WebRTC attempt is recorded by the API's name, not a URL,
+and fails the run even if it would have contacted nobody; and two attempts
+leave no record — a `favicon.ico` asked by a dedicated worker or a popup
+(a shared worker's lands in the sink), and WebTransport inside a worker.
+In both unrecorded cases nothing reaches the network (a dropped request, a
+failed connection), but the run does not go red. The consequence for the
+collector port (M3b): the design side comes with its own context, apart
+from the app page's.
 
 **The font source (R-B3) is one `fonts.css` plus a `files/` folder.**
 The CSS names each pinned URL in exactly one `@font-face` rule, with
@@ -1612,6 +1607,66 @@ live cases; DC-25 deploys.
 Requirements: `.requirements/20261129T220531Z_m7b_receiver/REQUIREMENTS.md`
 · Step: `.system_design/steps/m7b_receiver_service.md`
 
+## M7c — Cloud Run staging deploy + staging J0 run (DC-25)
+
+The receiver service goes from "built and tested" to "deployed": a
+container image (`app/Dockerfile`), an operator runbook
+(`app/DEPLOY.md`) for the one-time staging deploy, and the two
+workflow fixes the first real project exposed. The J0 install journey
+(install → welcome PR → merge → config → first PR → verdict comment)
+is the operator's, executed from the runbook's checklist — this ticket
+ships everything the journey needs and nothing it does not.
+
+Decisions recorded so the next reader does not mistake them for
+accidents:
+
+- **The image copies only `app/receiver/` and pip-installs only
+  `cryptography`.** The receiver's every other import is stdlib, so a
+  requirements file would pin a single package — the Dockerfile's
+  `RUN pip install` is that file, one line, where the reader of the
+  image can see it. `cryptography` is unpinned, matching CI's own
+  install (the repo keeps no lockfile), and the receiver contract
+  suite exercises the JWT path against the version CI installs, so a
+  breaking release surfaces there before any rebuild deploys. The
+  entry point is `python /app/receiver/main.py`
+  by absolute path: `main.py` puts its own directory on `sys.path`,
+  so its flat sibling imports resolve from any working directory.
+- **uv joins the reusable workflow, not the project's setup.** The
+  first project's `app_start_command` is `uv run …`, and `uv` is not
+  pre-installed on `ubuntu-26.04`. The engine already runs arbitrary
+  start commands; what was missing is a tool on the runner's PATH, a
+  workflow concern, so `astral-sh/setup-uv` (SHA-pinned, cache off to
+  honour `cache-mode: none`) sits between the browser install and the
+  app-user preparation in both the reusable workflow and the dry-run
+  check — the check's parity rule now covers it, so the two cannot
+  drift.
+- **`app_start_seconds` in the project config.** A 60-second
+  readiness budget is the engine's constant; the first project's cold
+  `uv` build needs 70–90 s, and no constant can serve both a warm
+  dev server and a cold build. The config already carries
+  project-specific facts (`app_start_command`, `app_origin`), so the
+  readiness window joins them: optional integer ≥ 1, absent ⇒ the
+  60 s default, the run's caller-level override still wins when the
+  config says nothing. `CONFIG_SCHEMA_VERSION` stays 1 — additive
+  optional fields have never bumped it (`site_hosts`, `viewport`
+  set the precedent), and no engine release exists to be
+  incompatible with.
+- **The Dockerfile exists in this PR; the deploy does not.** The
+  webhook URL the app registration must carry is only knowable after
+  the operator runs the deploy, and the runbook (not the repo)
+  records the operator's project, region and secret values. The
+  hand-off is explicit: DEPLOY.md step 6 is the placeholder → real
+  URL swap REGISTRATION.md promised, with
+  `app/manifest.json` and its contract test updated in the same PR.
+
+Hand-offs: DC-26's parked facts gate the live verdict posts inside J0;
+DC-33's campaign re-proves them against the real service. The engine
+pin (`DC_ENGINE_REPOSITORY` / `DC_ENGINE_SHA`) is bumped per engine
+release per DEPLOY.md's update rule.
+
+Requirements: `.requirements/20261208T221000Z_m7c_cloud_run_staging/REQUIREMENTS.md`
+· Step: `.system_design/steps/m7c_cloud_run_staging.md`
+
 ## M4c — one versioned agent contract, `fidelity.json` (DC-17)
 
 The report folder held N+1 files: a `<browser>.fidelity.json` per
@@ -1769,9 +1824,9 @@ Chromium on Windows):
 - A normal render asks for **no** embedded file over the network: the page
   unpacks its own `__bundler` sections in the browser and loads them from
   `blob:` URLs. The renderer's raw-id answer is a fallback, used when the
-  page's own copy of its runtime script is missing. R-B1's "served by their
-  normalized ids" therefore describes a path a healthy render never takes;
-  the master wording is the owner's to change.
+  page's own copy of its runtime script is missing. R-B1 originally said
+  "served by their normalized ids"; the master wording was corrected by
+  DC-36 to reflect the blob: URL normal path and the UUID fallback.
 - Nothing was refused and nothing reached the proxy sink.
 - With the embedded React or ReactDOM removed, the runtime asks jsdelivr,
   the request is refused with the message that blob serving broke, and
