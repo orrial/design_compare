@@ -287,6 +287,12 @@ jobs:
         working-directory: engine
         run: npx playwright install --with-deps chromium
 
+      # Parity with the reusable workflow (DC-25): projects may call `uv run …`.
+      - name: Install uv
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: false
+
       # The same user wall as the reusable workflow (DC-34): the plain run must
       # prove the hardened path, not a same-uid shortcut. Its run dirs live
       # under $RUNNER_TEMP/plain and are the engine's own 0700, so no chmod.

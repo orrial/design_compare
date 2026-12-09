@@ -138,6 +138,13 @@ jobs:
         working-directory: design-compare-engine/engine
         run: npx playwright install --with-deps chromium
 
+      # uv is not pre-installed on ubuntu-26.04 (DC-25): projects whose
+      # app_start_command calls `uv run …` need it on the PATH before the engine runs.
+      - name: Install uv
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: false
+
       # Anything the run must generate for the config belongs before this step;
       # only the result uploads follow it.
       #

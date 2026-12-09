@@ -722,6 +722,9 @@ def run(
     # starts an app.
     config_file = project_root / config.CONFIG_FILENAME
     cfg = config.load_config(config_file)
+    # app_start_seconds in the config overrides the caller's default (DC-25): a
+    # project whose cold build takes longer than 60 s sets it explicitly.
+    effective_ready = float(cfg.app_start_seconds) if cfg.app_start_seconds is not None else ready_seconds
     # The whole map contract (DC-30): a broken map costs no app start and no browser run.
     judge.validate_project(cfg)
     prepared = measure.prepare(cfg)
@@ -734,7 +737,7 @@ def run(
         try:
             app = spawn_app(cfg.app_start_command, cwd=cfg.project_root, app_user=app_user)
             try:
-                await_app(app, address=cfg.app_address, ready_seconds=ready_seconds, probe=probe)
+                await_app(app, address=cfg.app_address, ready_seconds=effective_ready, probe=probe)
                 # Measuring runs while the app is up; the plan is already built.
                 measure.measure(prepared, measure_dir)
                 # A run whose app died along the way must not end green.
