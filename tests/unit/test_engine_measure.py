@@ -211,6 +211,20 @@ def test_the_plan_reads_staged_copies_of_the_login_state_and_fonts(tmp_path: Pat
         prepared.cleanup()
 
 
+def test_refresh_login_states_copies_current_project_state_files_into_staged_copies(tmp_path: Path) -> None:
+    """refresh_login_states() re-copies the source files so an app that mints them at startup is handled (DC-41)."""
+    project = _make_project(tmp_path / "project")
+    prepared = _prepared(project)
+    try:
+        # Simulate the app rewriting the login state file after startup.
+        (project / "login-states" / "active.json").write_text('{"minted": true}', encoding="utf-8")
+        prepared.refresh_login_states()
+        staged = Path(prepared.plans["chromium"]["screens"][0]["storage_state"])
+        assert staged.read_text(encoding="utf-8") == '{"minted": true}'
+    finally:
+        prepared.cleanup()
+
+
 def test_the_plan_carries_the_canvas_token_block(tmp_path: Path) -> None:
     """Each screen's plan entry holds its own canvas's ds-vars text, the token check's source (DC-19)."""
     project = _make_project(tmp_path)

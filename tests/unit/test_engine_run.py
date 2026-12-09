@@ -333,6 +333,38 @@ with open(sys.argv[3], "w", encoding="utf-8") as handle:
 time.sleep(60)
 """
 
+#: A stand-in app that mints a login state file at startup and then sleeps (DC-41): the refresh
+#: that happens after await_app must overwrite the staged copy with this fresh content.
+_LOGIN_MINTING_APP = """\
+import json, os, pathlib, sys, time
+root = pathlib.Path(sys.argv[1])
+(root / "login-states" / "owner.json").write_text(json.dumps({"minted": True}), encoding="utf-8")
+with open(sys.argv[2], "w", encoding="utf-8") as handle:
+    handle.write(str(os.getpid()))
+time.sleep(60)
+"""
+
+#: A map with one seeded screen so the prepared plan carries a ``storage_state`` path that the
+#: login-state refresh test can inspect.
+_SEEDED_MAP: dict = {
+    "schema": 2,
+    "defaults": {"layout_px": 8, "delta_e": 3.0},
+    "never_compared": [],
+    "screens": [
+        {
+            "title": "Alpha screen",
+            "marked": True,
+            "route": "/alpha",
+            "origin": "seeded",
+            "persona": "owner",
+            "ready": "#main h1",
+            "prepare": [],
+            "fonts_required": ['400 14px "Some Face"'],
+            "regions": [{"name": "a", "label": "A", "design": "#a", "app": "#a"}],
+        }
+    ],
+}
+
 
 def _retarget_app(project: Path, command: str) -> None:
     """Point a built project's config at a new start command.
@@ -2307,3 +2339,37 @@ def test_a_run_with_an_app_user_keeps_the_verdict_green_through_a_hostile_app(
     code, out, err = _run_main(project, capsys, probe=_probe_once_app_is_up(project / "app.pid", []))
     assert code == 0, err
     assert "judge:" in out
+
+
+def test_the_measuring_child_reads_login_states_refreshed_after_app_started(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """run() re-stages login states after the app starts so projects that mint them at startup work (DC-41).
+
+    A project whose app writes fresh login state files after startup would otherwise have the
+    measuring child authenticate against stale pre-start placeholders and be redirected to login.
+    """
+    login_minting_script = tmp_path / "login_minting_app.py"
+    login_minting_script.write_text(_LOGIN_MINTING_APP, encoding="utf-8")
+    pid_file = tmp_path / "app.pid"
+    project = _make_project(tmp_path / "project", app_command="echo started", map_body=_SEEDED_MAP)
+    _retarget_app(project, _command(Path(sys.executable), login_minting_script, project, pid_file))
+
+    # Read the staged state content inside the mock (the temp folder is cleaned up after run()).
+    staged_contents: list[str] = []
+
+    def capture_prepared(prepared: Any, measure_dir: Any, **kwargs: Any) -> None:
+        """Stand-in measure that reads the staged login state before the temp folder is removed."""
+        staged_path = Path(prepared.plans["chromium"]["screens"][0]["storage_state"])
+        staged_contents.append(staged_path.read_text(encoding="utf-8"))
+
+    # Override the autouse no_real_measuring fixture to read the staged content while it is live.
+    monkeypatch.setattr(RUN.measure, "measure", capture_prepared)
+    seen: list[int] = []
+    code, _out, err = _run_main(project, capsys, probe=_probe_once_app_is_up(pid_file, seen))
+
+    assert code == 0, err
+    assert len(staged_contents) == 1
+    # The staged state must carry the content written by the app at startup, not the
+    # pre-start placeholder. This confirms the fix for DC-41.
+    assert json.loads(staged_contents[0]) == {"minted": True}
