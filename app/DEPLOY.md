@@ -1,19 +1,132 @@
 # Deploying and operating the design-compare GitHub App
 
-Operator runbook for the Cloud Run receiver. Covers the first deploy
-(Staging J0), the M8 publish step that makes the app publicly
-installable, and the recurring tasks that follow every engine release.
+Operator runbook for the Cloud Run receiver. Sections in order:
+1. [Initial Cloud Run staging deploy](#initial-cloud-run-staging-deploy-m7c)
+2. [J0 staging checklist](#j0-staging-checklist)
+3. [M8 publish runbook](#m8-publish-runbook-make-the-app-publicly-installable)
+4. [Per-release checklist](#per-release-checklist)
+5. [Runner image retirement](#runner-image-retirement-standing-item)
 
-## Staging J0 checklist (first deploy to Cloud Run)
+---
 
-Run once after the receiver image is deployed for the first time
-(M7c, DC-25). Every item must be ticked before closing the staging run.
+## Initial Cloud Run staging deploy (M7c)
 
-- [ ] Cloud Run service is running and responds on its URL.
-- [ ] Webhook URL in GitHub App settings → **Active**.  Confirm the
-      configured URL matches the Cloud Run service URL (`/webhook`
-      suffix). If still set to `https://placeholder.invalid/webhook`
-      (the registration placeholder), update it now.
+One-time staging deploy of the receiver service (`app/receiver/main.py`)
+to Google Cloud Run, so the GitHub App's webhook has a real URL and the
+first end-to-end install (J0) can run. The receiver is stateless: every
+request carries everything it needs, so Cloud Run may scale it to zero
+between deliveries and may start a fresh instance at any moment —
+nothing is lost. The image holds only the receiver code and its one
+non-stdlib dependency (`cryptography`).
+
+What you need: the `gcloud` CLI installed and logged in
+(`gcloud auth login`) against the operator's Google Cloud project,
+the app's credentials from `app/REGISTRATION.md` step 6 (app id, PEM
+private key, webhook secret — the bot login is the app's slug from
+the registration checklist with `[bot]` appended, GitHub's convention
+for app bot accounts), and the engine pin
+values (the public repo `owner/repo` and the `main` commit SHA to
+serve). Run the commands from the repo root. Values in `<>` are
+placeholders you fill in.
+
+### Prerequisites
+
+The GitHub App must already be registered (`app/REGISTRATION.md`).
+Until step 5 below its webhook URL stays the `placeholder.invalid`
+placeholder; failed deliveries in the app's webhook log are expected
+and harmless.
+
+### Steps
+
+1. **Enable the APIs** (once per project):
+
+   ```
+   gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
+   ```
+
+2. **Create the Artifact Registry repository** (once):
+
+   ```
+   gcloud artifacts repositories create <repo> --repository-format=docker --location=<region>
+   ```
+
+3. **Store the three secret values in Secret Manager** (the other
+   three required values are deployment configuration, not secrets,
+   and go directly on the service in step 5):
+
+   ```
+   gcloud secrets create dc-app-id --data-file=-          # app id from registration
+   gcloud secrets create dc-webhook-secret --data-file=-  # webhook secret from registration
+   gcloud secrets create dc-private-key --data-file=-     # the PEM private key
+   ```
+
+   (`--data-file=-` reads the value from standard input; end with
+   Ctrl-D on a line of its own.) **No trailing newline after the final
+   character of any value** — a trailing newline silently becomes part
+   of the value, and for `DC_WEBHOOK_SECRET` a single extra byte
+   changes the signature key: every delivery would 401 with no
+   diagnosis. Feed each value through `printf '%s' <value> |` instead
+   of pasting multi-line input, so what is stored is exactly the
+   value.
+
+4. **Build and push the image** from the repo root (the Dockerfile
+   sits at `app/Dockerfile`, so name it with `--file`):
+
+   ```
+   gcloud builds submit --tag <region>-docker.pkg.dev/<project>/<repo>/design-compare-receiver:v1 --file app/Dockerfile .
+   ```
+
+5. **Deploy the service.** GitHub must reach the webhook over the
+   public internet, so the service allows unauthenticated requests —
+   the receiver's own signature gate (`401` on a bad signature) is the
+   defense, and Cloud Run's TLS terminates outside the container. The
+   six required environment variables: three from Secret Manager, the
+   engine pin and bot login as plain values:
+
+   ```
+   gcloud run deploy design-compare-receiver \
+     --image <region>-docker.pkg.dev/<project>/<repo>/design-compare-receiver:v1 \
+     --region <region> \
+     --allow-unauthenticated \
+     --set-env-vars=DC_ENGINE_REPOSITORY=<owner/repo>,DC_ENGINE_SHA=<40-hex-sha>,DC_APP_BOT_LOGIN=<app-slug>[bot] \
+     --set-secrets=DC_APP_ID=dc-app-id:latest,DC_WEBHOOK_SECRET=dc-webhook-secret:latest,DC_PRIVATE_KEY=dc-private-key:latest
+   ```
+
+   The deploy prints the service URL. `DC_PORT` needs no setting: the
+   receiver serves on 8080 by default, Cloud Run's default port — if
+   you ever pass `--port`, set `DC_PORT` to the same value. The
+   service account needs `roles/secretmanager.secretAccessor` for the
+   secret references to resolve (`gcloud run services describe
+   design-compare-receiver --region <region>` shows the account;
+   `gcloud projects add-iam-policy-binding <project>
+   --member=serviceAccount:<account> --role=roles/secretmanager.secretAccessor`
+   grants the role).
+
+6. **Point the webhook at the service.** Smoke-test first:
+
+   ```
+   curl https://<service-url>/healthz
+   ```
+
+   must answer `ok`. Then, in the app settings, change the webhook URL
+   from `https://placeholder.invalid/webhook` to
+   `https://<service-url>/webhook` — and update `app/manifest.json`
+   **and** `tests/integration/test_app_manifest_contract.py` in the
+   same PR, so the contract follows reality (see
+   `app/REGISTRATION.md`, "When the receiver exists").
+
+7. **Run the J0 staging checklist** (below).
+
+---
+
+## J0 staging checklist
+
+The first end-to-end install journey. Each step depends on the one
+before; stop and diagnose at the first cross that fails.
+
+- [ ] Cloud Run service responds at `/healthz` with `ok`.
+- [ ] Webhook URL in GitHub App settings → **Active** and pointing at
+      the Cloud Run service URL (`/webhook` suffix).
 - [ ] **Issues permission approved.**  GitHub App settings →
       Permissions & events shows **Issues: Read and write**.  Installing
       users must also explicitly grant this permission when they install
@@ -21,13 +134,27 @@ Run once after the receiver image is deployed for the first time
       and an existing installation has approved it.  The receiver posts
       and updates the verdict comment via the Issues API; without this
       approval, every post is a 403.
-- [ ] A test pull request triggers a `workflow_run` delivery and the
-      receiver logs a successful dispatch.
+- [ ] App installed on a staging repository (the install event arrives;
+      see the app's webhook log for the `2XX`).
+- [ ] Welcome pull request opened by the app on the staging repository.
+- [ ] Welcome pull request merged; its caller file and config skeleton
+      are on the default branch.
+- [ ] `design-compare.json` filled in for the staging app (real
+      `app_start_command`, `app_origin`, paths).
+- [ ] A pull request that touches the app opens and the engine runs
+      (Actions tab on the staging repository shows the
+      `design-compare` run).
+- [ ] The verdict comment appears on the pull request, posted by the
+      app's bot login.
+- [ ] A second pull request updates the same comment in place rather
+      than posting a new one.
 - [ ] No `500` errors in Cloud Run logs during the test run.
+
+---
 
 ## M8 publish runbook (make the app publicly installable)
 
-Run once after the staging J0 checklist is complete and the engine
+Run once after the J0 staging checklist is complete and the engine
 repository is public (DC-39/DC-31). Each step is a deliberate operator
 action — nothing here runs automatically.
 
@@ -110,6 +237,8 @@ Go to the engine repo → **Settings** → **Actions** → **General**:
 - [ ] Secret scanning + push protection enabled on the engine repo.
 - [ ] Fork PR workflow approval setting confirmed.
 
+---
+
 ## Per-release checklist
 
 Run at every engine release (a commit that bumps `ENGINE_VERSION` in
@@ -122,14 +251,22 @@ deployment configuration (`DC_ENGINE_SHA` in the Cloud Run service
 environment).  It is not read from the engine repo at runtime — a
 customer's installation token cannot read the engine repo (the receiver
 stays stateless), and updates are on-request (R-H1/R-F2).  The SHA
-must be bumped by hand at every release:
+must be bumped by hand at every release. A new receiver image repeats
+steps 4–5 of the initial deploy with a new image tag.
 
 1. Identify the full 40-character SHA of the new release commit.
 2. In the Cloud Run service configuration, update the environment
    variable `DC_ENGINE_SHA` to the new SHA.
-3. Deploy the updated service revision.
+3. Deploy the updated service revision (new image tag if the receiver
+   also changed, otherwise `gcloud run services update` to update the
+   env var).
 4. Verify the welcome PR created by the next installation carries the
    new SHA in the caller-file `engine_ref` line.
+
+A redeploy may land while a delivery is being processed; the receiver
+is stateless, so the delivery either finished (its effects are on
+GitHub) or failed (manual redelivery from the app's webhook log
+recovers it).
 
 ### Tag the release
 
@@ -149,6 +286,8 @@ For each installed customer:
   label next to it, but the pinned value MUST be the commit SHA
   (R-G2/R-F2: re-running a job with a tag ref can silently run a
   different engine commit if the tag is moved).
+
+---
 
 ## Runner image retirement (standing item)
 

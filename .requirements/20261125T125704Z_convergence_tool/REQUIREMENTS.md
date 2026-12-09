@@ -116,16 +116,22 @@ no-app fallback CI mode; free, no metering.
 
 ### B — Offline rendering (J2)
 
-- **R-B1** The renderer serves, from the unpack, exactly the requests
-  the unpacked pages make: the embedded nested resources by their
-  normalized ids (the DC runtime, react@18.3.1, react-dom@18.3.1, the
-  Schibsted woff2 — R-A1's blobs), and every Google-Fonts URL the pages
-  reference answered from the project's font source per R-B3. The pages
-  carry **no integrity attributes** on any script tag (settled
-  2026-11-25, R-E2), so none need preserving. The runtime's jsdelivr
-  fallback URLs are **not served**: a request to one fails the run
-  naming the URL — a live CDN fallback means embedded-blob serving
-  broke. Any other outside request **fails the run naming the URL**.
+- **R-B1** The renderer loads the page from the fake `https://design.test`
+  origin and answers, from the render manifest, exactly the requests the
+  page makes: the shell at the origin root; `/<uuid>` requests with the
+  matching embedded resource's bytes and mime type; and every Google-Fonts
+  URL the pages reference answered from the project's font source per R-B3.
+  In a healthy render the page unpacks its `__bundler` sections into
+  `blob:` URLs and makes **no network requests for embedded resources**;
+  the renderer's `/<uuid>` path is a fallback triggered only when the
+  page's own runtime script is missing, and the page then asks by the raw
+  nested-manifest UUIDs its markup carries (the `dc-res-N-K` placeholders
+  are digest-side only). The pages carry **no integrity attributes** on
+  any script tag (settled 2026-11-25, R-E2), so none need preserving.
+  The runtime's jsdelivr fallback URLs are **not served**: a request to
+  one fails the run naming the URL — a live CDN fallback means
+  embedded-blob serving broke. Any other outside request **fails the run
+  naming the URL**.
 - **R-B2** The renderer loads each page headless (Chromium in v1) at the
   project's viewport, loads the required font faces via
   `document.fonts.load()` and fails naming the face if one does not load

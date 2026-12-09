@@ -64,7 +64,7 @@ _GROUP = "design-compare-pr-${{ inputs.pull_request_number }}"
 _RECORD_PATH = "${{ runner.temp }}/design-compare/correlation.json"
 _HEREDOC_OPEN = "python3 - <<'PY'\n"
 _HEREDOC_CLOSE = "\nPY\n"
-#: The thirteen steps by position, each with every key it may have: any other key could switch a protection off.
+#: The fourteen steps by position, each with every key it may have: any other key could switch a protection off.
 _STEP_KEYS = (
     ("record", ["env", "if", "name", "run"]),
     ("upload", ["if", "name", "uses", "with"]),
@@ -74,6 +74,7 @@ _STEP_KEYS = (
     ("node", ["name", "uses", "with"]),
     ("npm ci", ["name", "run", "working-directory"]),
     ("browser", ["name", "run", "working-directory"]),
+    ("uv", ["name", "uses", "with"]),
     ("app user", ["name", "run"]),
     ("engine", ["env", "id", "name", "run", "working-directory"]),
     ("report upload", ["if", "name", "uses", "with"]),
@@ -100,6 +101,7 @@ _CHECK_STEP_KEYS = (
     ("check node", ["name", "uses", "with"]),
     ("check npm ci", ["name", "run", "working-directory"]),
     ("check browser", ["name", "run", "working-directory"]),
+    ("check uv", ["name", "uses", "with"]),
     ("check app user", ["name", "run"]),
     ("plain run", ["env", "name", "run", "working-directory"]),
     ("design-compare-report download", ["name", "uses", "with"]),
@@ -107,6 +109,8 @@ _CHECK_STEP_KEYS = (
     ("design-compare-fidelity download", ["name", "uses", "with"]),
     ("compare", ["name", "run"]),
 )
+#: uv's settings in both workflows (DC-25): no cache, matching the cache-mode none rule.
+_UV_SETTINGS = {"enable-cache": False}
 _DOWNLOAD_ACTION = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
 _PLAIN_COMMAND = (
     'python "$GITHUB_WORKSPACE/engine/run.py"'
@@ -298,15 +302,15 @@ def check_reusable(workflow: dict) -> list[str]:
         if "${{" in step.get("run", ""):
             problems.append("no expression may be expanded inside a run block; pass it through env")
     if len(steps) != len(_STEP_KEYS):
-        return [*problems, f"the job must have exactly thirteen steps, found {len(steps)}"]
+        return [*problems, f"the job must have exactly fourteen steps, found {len(steps)}"]
     return [*problems, *_step_problems(steps)]
 
 
 def _step_problems(steps: list[dict]) -> list[str]:
-    """List the broken rules of the twelve steps, which are pinned by position.
+    """List the broken rules of the fourteen steps, which are pinned by position.
 
     Args:
-        steps: The job's twelve steps.
+        steps: The job's fourteen steps.
 
     Returns:
         One message per broken rule.
@@ -314,7 +318,7 @@ def _step_problems(steps: list[dict]) -> list[str]:
     problems: list[str] = []
     for (label, keys), step in zip(_STEP_KEYS, steps, strict=True):
         _expect(problems, f"{label} step keys", sorted(step), keys)
-    record, upload, engine_checkout, project_checkout, python, node, npm_ci, browser, app_user, engine, *results = steps
+    record, upload, engine_checkout, project_checkout, python, node, npm_ci, browser, uv, app_user, engine, *results = steps
 
     # The correlation record is written and uploaded before anything is downloaded.
     _expect(problems, "record step condition", record.get("if"), "always()")
@@ -362,6 +366,9 @@ def _step_problems(steps: list[dict]) -> list[str]:
     _expect(problems, "npm ci directory", npm_ci.get("working-directory"), "design-compare-engine/engine")
     _expect(problems, "browser command", browser.get("run"), "npx playwright install --with-deps chromium")
     _expect(problems, "browser directory", browser.get("working-directory"), "design-compare-engine/engine")
+    # uv is not pre-installed on the runner image (DC-25); projects may call `uv run …`.
+    _expect(problems, "uv action", uv.get("uses", "").split("@")[0], "astral-sh/setup-uv")
+    _expect(problems, "uv settings", uv.get("with"), _UV_SETTINGS)
     # The app's user exists, owns the project checkout, and cannot reach the results.
     _expect(problems, "app user command", app_user.get("run"), _APP_USER_COMMAND)
     _expect(problems, "engine command", engine.get("run"), _ENGINE_COMMAND)
@@ -518,10 +525,10 @@ def check_dry_run_check(ci: dict) -> list[str]:
         if "${{" in step.get("run", ""):
             problems.append("no expression may be expanded inside a run block; pass it through env")
     if len(steps) != len(_CHECK_STEP_KEYS):
-        return [*problems, f"the check job must have exactly twelve steps, found {len(steps)}"]
+        return [*problems, f"the check job must have exactly thirteen steps, found {len(steps)}"]
     for (label, step_keys), step in zip(_CHECK_STEP_KEYS, steps, strict=True):
         _expect(problems, f"{label} step keys", sorted(step), step_keys)
-    engine, project, python, node, npm_ci, browser, app_user, plain, *downloads, compare = steps
+    engine, project, python, node, npm_ci, browser, uv, app_user, plain, *downloads, compare = steps
 
     # The same toolchain as the dry run, from the reusable workflow itself: two versions could disagree.
     used = _yaml(_REUSABLE)["jobs"]["compare"]["steps"]
@@ -533,6 +540,9 @@ def check_dry_run_check(ci: dict) -> list[str]:
     for label, step, original in (("check npm ci", npm_ci, used[6]), ("check browser", browser, used[7])):
         _expect(problems, f"{label} command", step.get("run"), original["run"])
         _expect(problems, f"{label} directory", step.get("working-directory"), "engine")
+    # uv comes from the reusable workflow itself, so the two cannot disagree (DC-25).
+    _expect(problems, "check uv action", uv.get("uses"), used[8]["uses"])
+    _expect(problems, "check uv settings", uv.get("with"), used[8]["with"])
 
     # The engine at the merge commit and the project at the head, as in the dry run.
     _expect(problems, "check engine checkout settings", engine.get("with"), {"persist-credentials": False})
@@ -687,7 +697,7 @@ def _engine_env(value: str) -> Callable[[dict], None]:
     Returns:
         The mutation.
     """
-    return lambda w: _step(w, 9).update(env={"KEY": value})
+    return lambda w: _step(w, 10).update(env={"KEY": value})
 
 
 def _second_heredoc(workflow: dict) -> None:
@@ -753,22 +763,22 @@ _REUSABLE_MUTATIONS: list[Mutation] = [
     (
         "expression-in-run",
         "no expression may be expanded",
-        lambda w: _step(w, 9).update(run="echo ${{ inputs.repository }}"),
+        lambda w: _step(w, 10).update(run="echo ${{ inputs.repository }}"),
     ),
     (
         "engine-env-mapping-drifts",
         "engine step env",
-        lambda w: _step(w, 9)["env"].update({"DC_VERDICT_RUN_URL": "${{ github.event.html_url }}"}),
+        lambda w: _step(w, 10)["env"].update({"DC_VERDICT_RUN_URL": "${{ github.event.html_url }}"}),
     ),
     (
         "engine-env-loses-a-var",
         "engine step env",
-        lambda w: _step(w, 9)["env"].pop("DC_VERDICT_INSTALLATION_ID"),
+        lambda w: _step(w, 10)["env"].pop("DC_VERDICT_INSTALLATION_ID"),
     ),
     (
         "engine-env-loses-app-user",
         "engine step env",
-        lambda w: _step(w, 9)["env"].pop("DC_APP_USER"),
+        lambda w: _step(w, 10)["env"].pop("DC_APP_USER"),
     ),
     (
         "expression-in-record",
@@ -777,8 +787,8 @@ _REUSABLE_MUTATIONS: list[Mutation] = [
             run=_step(w, 0)["run"].replace("import json", "import json  # ${{ inputs.repository }}")
         ),
     ),
-    ("failure-tolerated", "engine step keys", lambda w: _step(w, 9).update({"continue-on-error": True})),
-    ("engine-shell-swapped", "engine step keys", lambda w: _step(w, 9).update(shell="true {0}")),
+    ("failure-tolerated", "engine step keys", lambda w: _step(w, 10).update({"continue-on-error": True})),
+    ("engine-shell-swapped", "engine step keys", lambda w: _step(w, 10).update(shell="true {0}")),
     ("record-shell-swapped", "record step keys", lambda w: _step(w, 0).update(shell="true {0}")),
     ("record-not-always", "record step condition", lambda w: _step(w, 0).pop("if")),
     (
@@ -815,103 +825,115 @@ _REUSABLE_MUTATIONS: list[Mutation] = [
     ("checkouts-swapped", "engine checkout settings", lambda w: _move(_job(w)["steps"], 3, 2)),
     ("python-other-action", "python action", lambda w: _step(w, 4).update(uses=_OTHER_ACTION)),
     ("python-moved", "python settings", lambda w: _step(w, 4)["with"].update({"python-version": "3.13"})),
-    ("step-removed", "exactly thirteen steps", lambda w: _job(w)["steps"].pop()),
-    ("step-added", "exactly thirteen steps", lambda w: _job(w)["steps"].append({"run": "echo done"})),
-    ("engine-id-removed", "engine step keys", lambda w: _step(w, 9).pop("id")),
-    ("engine-id-renamed", "engine step id", lambda w: _step(w, 9).update(id="run")),
-    ("upload-before-engine", "engine step keys", lambda w: _move(_job(w)["steps"], 10, 9)),
+    ("step-removed", "exactly fourteen steps", lambda w: _job(w)["steps"].pop()),
+    ("step-added", "exactly fourteen steps", lambda w: _job(w)["steps"].append({"run": "echo done"})),
+    ("engine-id-removed", "engine step keys", lambda w: _step(w, 10).pop("id")),
+    ("engine-id-renamed", "engine step id", lambda w: _step(w, 10).update(id="run")),
+    ("upload-before-engine", "engine step keys", lambda w: _move(_job(w)["steps"], 11, 10)),
+    (
+        "uv-step-removed",
+        "exactly fourteen steps",
+        lambda w: _job(w)["steps"].pop(8),
+    ),
+    ("uv-not-pinned", _NOT_PINNED, lambda w: _step(w, 8).update(uses="astral-sh/setup-uv@v10")),
+    ("uv-cache-enabled", "uv settings", lambda w: _step(w, 8)["with"].update({"enable-cache": True})),
+    (
+        "uv-after-engine",
+        "uv step keys",
+        lambda w: _move(_job(w)["steps"], 8, 11),
+    ),
     (
         "app-user-step-removed",
-        "exactly thirteen steps",
-        lambda w: _job(w)["steps"].pop(8),
+        "exactly fourteen steps",
+        lambda w: _job(w)["steps"].pop(9),
     ),
     (
         "app-user-after-engine",
         "app user step keys",
-        lambda w: _move(_job(w)["steps"], 8, 9),
+        lambda w: _move(_job(w)["steps"], 9, 10),
     ),
     (
         "app-user-failure-tolerated",
         "app user step keys",
-        lambda w: _step(w, 8).update({"continue-on-error": True}),
+        lambda w: _step(w, 9).update({"continue-on-error": True}),
     ),
     (
         "app-user-skips-handover",
         "app user command",
-        lambda w: _step(w, 8).update(run="sudo useradd -m dcapp\n"),
+        lambda w: _step(w, 9).update(run="sudo useradd -m dcapp\n"),
     ),
     (
         "report-artifact-renamed",
         "report upload settings",
-        lambda w: _step(w, 10)["with"].update(name="report"),
+        lambda w: _step(w, 11)["with"].update(name="report"),
     ),
     (
         "comment-artifact-renamed",
         "comment upload settings",
-        lambda w: _step(w, 11)["with"].update(name="comment"),
+        lambda w: _step(w, 12)["with"].update(name="comment"),
     ),
     (
         "fidelity-artifact-renamed",
         "fidelity upload settings",
-        lambda w: _step(w, 12)["with"].update(name="fidelity"),
+        lambda w: _step(w, 13)["with"].update(name="fidelity"),
     ),
-    ("report-whole-folder", "report upload settings", lambda w: _step(w, 10)["with"].update(path=_OUT_DIR)),
+    ("report-whole-folder", "report upload settings", lambda w: _step(w, 11)["with"].update(path=_OUT_DIR)),
     (
         "comment-wildcard",
         "comment upload settings",
-        lambda w: _step(w, 11)["with"].update(path=f"{_OUT_DIR}/*.md"),
+        lambda w: _step(w, 12)["with"].update(path=f"{_OUT_DIR}/*.md"),
     ),
     (
         "retention-lengthened",
         "report upload settings",
-        lambda w: _step(w, 10)["with"].update({"retention-days": 90}),
+        lambda w: _step(w, 11)["with"].update({"retention-days": 90}),
     ),
     (
         "retention-dropped",
         "comment upload settings",
-        lambda w: _step(w, 11)["with"].pop("retention-days"),
+        lambda w: _step(w, 12)["with"].pop("retention-days"),
     ),
     (
         "result-no-overwrite",
         "fidelity upload settings",
-        lambda w: _step(w, 12)["with"].pop("overwrite"),
+        lambda w: _step(w, 13)["with"].pop("overwrite"),
     ),
     (
         "missing-result-ignored",
         "report upload settings",
-        lambda w: _step(w, 10)["with"].update({"if-no-files-found": "ignore"}),
+        lambda w: _step(w, 11)["with"].update({"if-no-files-found": "ignore"}),
     ),
     (
         "missing-result-always-error",
         "comment upload settings",
-        lambda w: _step(w, 11)["with"].update({"if-no-files-found": "error"}),
+        lambda w: _step(w, 12)["with"].update({"if-no-files-found": "error"}),
     ),
     (
         "hidden-files-included",
         "fidelity upload settings",
-        lambda w: _step(w, 12)["with"].update({"include-hidden-files": True}),
+        lambda w: _step(w, 13)["with"].update({"include-hidden-files": True}),
     ),
-    ("result-upload-on-cancel", "report upload condition", lambda w: _step(w, 10).update({"if": "always()"})),
-    ("result-upload-condition-dropped", "comment upload step keys", lambda w: _step(w, 11).pop("if")),
+    ("result-upload-on-cancel", "report upload condition", lambda w: _step(w, 11).update({"if": "always()"})),
+    ("result-upload-condition-dropped", "comment upload step keys", lambda w: _step(w, 12).pop("if")),
     (
         "result-upload-tolerated",
         "fidelity upload step keys",
-        lambda w: _step(w, 12).update({"continue-on-error": True}),
+        lambda w: _step(w, 13).update({"continue-on-error": True}),
     ),
-    ("result-upload-other-action", "report upload action", lambda w: _step(w, 10).update(uses=_OTHER_ACTION)),
-    ("result-upload-on-tag", _NOT_PINNED, lambda w: _step(w, 11).update(uses="actions/upload-artifact@v7")),
-    ("engine-other-script", "engine command", lambda w: _step(w, 9).update(run="python project/run.py")),
+    ("result-upload-other-action", "report upload action", lambda w: _step(w, 11).update(uses=_OTHER_ACTION)),
+    ("result-upload-on-tag", _NOT_PINNED, lambda w: _step(w, 12).update(uses="actions/upload-artifact@v7")),
+    ("engine-other-script", "engine command", lambda w: _step(w, 10).update(run="python project/run.py")),
     (
         "outputs-inside-project",
         "engine command",
-        lambda w: _step(w, 9).update(run=_step(w, 9)["run"].replace("$RUNNER_TEMP/design-compare/report", "report")),
+        lambda w: _step(w, 10).update(run=_step(w, 10)["run"].replace("$RUNNER_TEMP/design-compare/report", "report")),
     ),
-    ("engine-other-directory", "engine directory", lambda w: _step(w, 9).update({"working-directory": "project"})),
-    ("engine-conditional", "engine step keys", lambda w: _step(w, 9).update({"if": "false"})),
+    ("engine-other-directory", "engine directory", lambda w: _step(w, 10).update({"working-directory": "project"})),
+    ("engine-conditional", "engine step keys", lambda w: _step(w, 10).update({"if": "false"})),
     ("node-not-pinned", _NOT_PINNED, lambda w: _step(w, 5).update(uses="actions/setup-node@v5")),
     ("node-version-drift", "node settings", lambda w: _step(w, 5)["with"].update({"node-version": "20"})),
     ("npm-in-the-project", "npm ci directory", lambda w: _step(w, 6).update({"working-directory": "project"})),
-    ("browser-after-engine", "browser command", lambda w: _move(_job(w)["steps"], 7, 9)),
+    ("browser-after-engine", "browser step keys", lambda w: _move(_job(w)["steps"], 7, 11)),
     ("browser-other-flags", "browser command", lambda w: _step(w, 7).update(run="npx playwright install chromium")),
 ]
 
@@ -950,30 +972,36 @@ _CHECK_MUTATIONS: list[Mutation] = [
     ("cache-mode-widened", "check cache-mode", lambda w: _check_job(w).update({"cache-mode": "write"})),
     ("no-timeout", "check job keys", lambda w: _check_job(w).pop("timeout-minutes")),
     ("failure-tolerated", "check job keys", lambda w: _check_job(w).update({"continue-on-error": True})),
-    ("secret-used", _SECRET_USE, lambda w: _check_step(w, 7)["env"].update(KEY="${{ secrets.KEY }}")),
+    ("secret-used", _SECRET_USE, lambda w: _check_step(w, 8)["env"].update(KEY="${{ secrets.KEY }}")),
     ("action-on-tag", _NOT_PINNED, lambda w: _check_step(w, 0).update(uses="actions/checkout@v7")),
     (
         "expression-in-run",
         "no expression may be expanded",
-        lambda w: _check_step(w, 11).update(run="echo ${{ github.repository }}"),
+        lambda w: _check_step(w, 12).update(run="echo ${{ github.repository }}"),
     ),
-    ("compare-removed", "exactly twelve steps", lambda w: _check_job(w)["steps"].pop()),
-    ("compare-tolerated", "compare step keys", lambda w: _check_step(w, 11).update({"continue-on-error": True})),
-    ("download-skipped", "design-compare-comment download step keys", lambda w: _check_step(w, 9).update({"if": "false"})),
+    ("compare-removed", "exactly thirteen steps", lambda w: _check_job(w)["steps"].pop()),
+    ("compare-tolerated", "compare step keys", lambda w: _check_step(w, 12).update({"continue-on-error": True})),
+    ("download-skipped", "design-compare-comment download step keys", lambda w: _check_step(w, 10).update({"if": "false"})),
+    (
+        "check-uv-removed",
+        "exactly thirteen steps",
+        lambda w: _check_job(w)["steps"].pop(6),
+    ),
+    ("check-uv-cache-enabled", "check uv settings", lambda w: _check_step(w, 6)["with"].update({"enable-cache": True})),
     (
         "check-app-user-removed",
-        "exactly twelve steps",
-        lambda w: _check_job(w)["steps"].pop(6),
+        "exactly thirteen steps",
+        lambda w: _check_job(w)["steps"].pop(7),
     ),
     (
         "check-app-user-tolerated",
         "check app user step keys",
-        lambda w: _check_step(w, 6).update({"continue-on-error": True}),
+        lambda w: _check_step(w, 7).update({"continue-on-error": True}),
     ),
     (
         "check-app-user-skips-handover",
         "check app user command",
-        lambda w: _check_step(w, 6).update(run="sudo useradd -m dcapp\n"),
+        lambda w: _check_step(w, 7).update(run="sudo useradd -m dcapp\n"),
     ),
     ("engine-keeps-credentials", "check engine checkout settings", lambda w: _check_step(w, 0)["with"].clear()),
     (
@@ -985,32 +1013,32 @@ _CHECK_MUTATIONS: list[Mutation] = [
     ("node-drifts", "check node settings", lambda w: _check_step(w, 3)["with"].update({"node-version": "22"})),
     ("deps-differ", "check npm ci command", lambda w: _check_step(w, 4).update(run="npm install")),
     ("browser-differs", "check browser command", lambda w: _check_step(w, 5).update(run="npx playwright install")),
-    ("plain-run-other-project", "plain run directory", lambda w: _check_step(w, 7).update({"working-directory": "."})),
+    ("plain-run-other-project", "plain run directory", lambda w: _check_step(w, 8).update({"working-directory": "."})),
     (
         "plain-run-into-the-downloads",
         "plain run command",
-        lambda w: _check_step(w, 7).update(run=_check_step(w, 7)["run"].replace("plain/report", "uploaded")),
+        lambda w: _check_step(w, 8).update(run=_check_step(w, 8)["run"].replace("plain/report", "uploaded")),
     ),
-    ("plain-run-lost-a-value", "plain run values", lambda w: _check_step(w, 7)["env"].pop("DC_VERDICT_RUN_URL")),
+    ("plain-run-lost-a-value", "plain run values", lambda w: _check_step(w, 8)["env"].pop("DC_VERDICT_RUN_URL")),
     (
         "plain-run-loses-app-user",
         "plain run values",
-        lambda w: _check_step(w, 7)["env"].pop("DC_APP_USER"),
+        lambda w: _check_step(w, 8)["env"].pop("DC_APP_USER"),
     ),
     (
         "download-renamed",
         "design-compare-report download settings",
-        lambda w: _check_step(w, 8)["with"].update(name="report"),
+        lambda w: _check_step(w, 9)["with"].update(name="report"),
     ),
     (
         "download-shared-folder",
         "design-compare-fidelity download settings",
-        lambda w: _check_step(w, 10)["with"].update(path="${{ runner.temp }}/plain/report"),
+        lambda w: _check_step(w, 11)["with"].update(path="${{ runner.temp }}/plain/report"),
     ),
     (
         "download-other-action",
         "design-compare-comment download action",
-        lambda w: _check_step(w, 9).update(uses=_OTHER_ACTION),
+        lambda w: _check_step(w, 10).update(uses=_OTHER_ACTION),
     ),
     (
         "other-runner",
@@ -1055,7 +1083,7 @@ _CHECK_MUTATIONS: list[Mutation] = [
     (
         "compare-self",
         "compare command",
-        lambda w: _check_step(w, 11).update(run=_check_step(w, 11)["run"].replace("uploaded", "plain/report")),
+        lambda w: _check_step(w, 12).update(run=_check_step(w, 12)["run"].replace("uploaded", "plain/report")),
     ),
 ]
 
@@ -1738,7 +1766,7 @@ def _workflow_engine_command(*, runner_temp: Path) -> list[str]:
     Returns:
         The argument list, with this interpreter and this checkout filled in.
     """
-    command = shlex.split(_step(_yaml(_REUSABLE), 9)["run"])
+    command = shlex.split(_step(_yaml(_REUSABLE), 10)["run"])
     assert command[0] == "python"
     places = {"$GITHUB_WORKSPACE/design-compare-engine": _ROOT.as_posix(), "$RUNNER_TEMP": runner_temp.as_posix()}
     for variable, folder in places.items():

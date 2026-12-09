@@ -26,8 +26,10 @@ Two things serve the measuring stage (M3b, DC-13). ``app_origin``
 the readiness check connects to its resolved (host, port). ``viewport``
 (optional) is the project's default screen size; a screen's own map
 ``viewport`` overrides it per screen, and the engine's
-:data:`DEFAULT_VIEWPORT` fills an absent one. Two things serve the
-judge. ``site_hosts`` (optional) lists the host
+:data:`DEFAULT_VIEWPORT` fills an absent one. ``app_start_seconds``
+(optional integer ≥ 1) overrides the engine's default 60 s readiness
+window; use it for apps whose first start triggers a cold build. Two
+things serve the judge. ``site_hosts`` (optional) lists the host
 names that belong to the compared site, lower case, a port included
 (``["app.example.com", "localhost:3000"]``): a design link to one of
 them names the app route of the same path. ``default_tolerances`` stays
@@ -67,7 +69,7 @@ _REQUIRED_FIELDS = (
     "font_source",
     "browser_projects",
 )
-_ALL_FIELDS = frozenset(_REQUIRED_FIELDS) | {"default_tolerances", "site_hosts", "viewport"}
+_ALL_FIELDS = frozenset(_REQUIRED_FIELDS) | {"app_start_seconds", "default_tolerances", "site_hosts", "viewport"}
 
 _FILE_PATH_FIELDS = ("map_path", "route_manifest_path", "persona_list_path")
 _DIR_PATH_FIELDS = ("design_export_path", "font_source")
@@ -136,6 +138,9 @@ class Config:
         persona_list_file: Resolved persona list file.
         font_source_dir: Resolved font source folder.
         canvases: The export's canvases, lexicographic by name.
+        app_start_seconds: Seconds the app has to answer at its address;
+            ``None`` when the config omits the field (the engine default
+            applies).
         site_hosts: The hosts of the compared site, in config order; empty
             when the file lists none.
         stated_tolerances: The ``default_tolerances`` keys the file itself
@@ -162,6 +167,7 @@ class Config:
     persona_list_file: Path
     font_source_dir: Path
     canvases: tuple[Canvas, ...]
+    app_start_seconds: int | None
     site_hosts: tuple[str, ...]
     stated_tolerances: dict[str, Any]
 
@@ -213,6 +219,7 @@ def load_config(path: Path) -> Config:
         else dict(DEFAULT_TOLERANCES)
     )
     viewport = _validate_viewport(data["viewport"]) if "viewport" in data else DEFAULT_VIEWPORT
+    app_start_seconds = _validate_app_start_seconds(data["app_start_seconds"]) if "app_start_seconds" in data else None
     # Validated above, so the stated object is a mapping with known keys.
     stated = dict(data.get("default_tolerances", {}))
     site_hosts = _validate_site_hosts(data["site_hosts"]) if "site_hosts" in data else ()
@@ -243,6 +250,7 @@ def load_config(path: Path) -> Config:
         persona_list_file=resolved["persona_list_path"],
         font_source_dir=resolved["font_source"],
         canvases=canvases,
+        app_start_seconds=app_start_seconds,
         site_hosts=site_hosts,
         stated_tolerances=stated,
     )
@@ -517,6 +525,24 @@ def _validate_viewport(value: Any) -> tuple[int, int]:
         if isinstance(item, bool) or not isinstance(item, int) or item <= 0:
             raise ConfigError(f"viewport {key} must be a positive integer")
     return value["width"], value["height"]
+
+
+def _validate_app_start_seconds(value: Any) -> int:
+    """Validate the optional ``app_start_seconds`` field.
+
+    Args:
+        value: The raw field value.
+
+    Returns:
+        The validated integer.
+
+    Raises:
+        ConfigError: Naming the field when the value is not a positive
+            integer (bool is excluded: ``true`` is not 1 here).
+    """
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ConfigError("app_start_seconds must be a positive integer (≥ 1)")
+    return value
 
 
 def _check_layout_px(value: Any) -> Any:
