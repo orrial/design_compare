@@ -434,19 +434,22 @@ id/secret — within GitHub's one-hour bound for the whole flow.
 
 The manifest pins exactly the minimal set R-H4 states:
 `default_permissions` {"contents": "write", "actions": "write",
-"pull_requests": "write", "workflows": "write"} — in the manifest format the literal
-`write` is what the settings UI renders as "Read and write", so the
-manifest cannot say "read&write" (no such value exists; verified
-against GitHub Docs and the REST schema 2026-11-25). Metadata read is
+"pull_requests": "write", "workflows": "write", "issues": "write"}
+— in the manifest format the literal `write` is what the settings UI renders
+as "Read and write", so the manifest cannot say "read&write" (no such value
+exists; verified against GitHub Docs and the REST schema 2026-11-25). Metadata read is
 held by every app implicitly and cannot be requested in a manifest, so
 it is deliberately absent — the exchange response adds it itself.
 `default_events` is ["pull_request", "workflow_run"] only:
 `installation` and `installation_repositories` arrive for every app
 and cannot be subscribed manually — R-H1's `installation.created`
 welcome-PR trigger listens on that default delivery, so it needs no
-manifest entry. `public` is `false` — the app is installable only on
-the account that owns it until M8 publishes it, which is why it is
-registered under the organization and not a personal account. The
+manifest entry. `public` was `false` during development — the app was installable only on
+the account that owned it; M8 (DC-27) set it to `true`, enabling the
+install-URL so anyone can install it. It was registered under the
+organization and not a personal account for this reason: a personal-
+account app cannot be installed on the organization's repositories when
+`public` is `false`. The
 webhook URL is a
 `placeholder.invalid` URL until the M7c staging deploy gives the
 receiver a real one; GitHub generates the webhook secret itself (the
