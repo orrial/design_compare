@@ -45,7 +45,7 @@ CANONICAL: dict[str, Any] = {
         "Compares a project's implemented web site against its Claude "
         "design artifacts; advisory findings only."
     ),
-    "public": False,
+    "public": True,
     "redirect_url": "http://127.0.0.1:8799/registered",
     "hook_attributes": {
         "url": "https://placeholder.invalid/webhook",
@@ -164,7 +164,7 @@ _MUTATIONS: list[tuple[str, Callable[[dict[str, Any]], None]]] = [
     ("issues-weakened-to-read", lambda m: m["default_permissions"].update({"issues": "read"})),
     ("extra-event-subscribed", lambda m: m["default_events"].append("push")),
     ("event-dropped", lambda m: m["default_events"].remove("workflow_run")),
-    ("app-made-public", lambda m: m.update({"public": True})),
+    ("app-made-private", lambda m: m.update({"public": False})),
     ("webhook-disabled", lambda m: m["hook_attributes"].update({"active": False})),
     ("unexpected-key-sneaks-in", lambda m: m.update({"token": "1h"})),
     ("canonical-key-missing", lambda m: m.pop("url")),

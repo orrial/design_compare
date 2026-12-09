@@ -124,8 +124,10 @@ App settings → change the webhook URL from the
 `https://placeholder.invalid/webhook` placeholder to the Cloud Run
 receiver URL — and update `app/manifest.json` **and**
 `tests/integration/test_app_manifest_contract.py` in the same PR, so
-the contract follows reality. Keep the app private (`public: false`)
-until the M8 publish runbook says otherwise.
+the contract follows reality.
+
+The app is made publicly installable as part of the M8 publish runbook
+(`app/DEPLOY.md` → "M8 publish runbook" section).
 
 ## Completion checklist (fill in at registration — non-secrets only)
 
@@ -135,7 +137,7 @@ until the M8 publish runbook says otherwise.
 - [ ] html_url:
 - [ ] Registered under the `orrial` organization
 - [ ] Permissions page verified (contents / actions / pull requests /
-      workflows Read and write, metadata Read-only, webhook active)
+      workflows / issues Read and write, metadata Read-only, webhook active)
 - [ ] `pem` + `webhook_secret` + `client_id` + `client_secret` in the
       operator secret store
 - [ ] `register.html` deleted
