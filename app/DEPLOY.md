@@ -69,11 +69,15 @@ and harmless.
    of pasting multi-line input, so what is stored is exactly the
    value.
 
-4. **Build and push the image** from the repo root (the Dockerfile
-   sits at `app/Dockerfile`, so name it with `--file`):
+4. **Build and push the image** from the repo root. Because the
+   Dockerfile sits at `app/Dockerfile` (not the workspace root),
+   use the Cloud Build config at `app/cloudbuild.yaml`:
 
    ```
-   gcloud builds submit --tag <region>-docker.pkg.dev/<project>/<repo>/design-compare-receiver:v1 --file app/Dockerfile .
+   gcloud builds submit \
+     --config app/cloudbuild.yaml \
+     --substitutions _IMAGE=<region>-docker.pkg.dev/<project>/<repo>/design-compare-receiver:v1 \
+     .
    ```
 
 5. **Deploy the service.** GitHub must reach the webhook over the
@@ -102,14 +106,36 @@ and harmless.
    --member=serviceAccount:<account> --role=roles/secretmanager.secretAccessor`
    grants the role).
 
-6. **Point the webhook at the service.** Smoke-test first:
+6. **Point the webhook at the service.**
+
+   **Routing delay warning:** a fresh GCP project's Cloud Run front
+   end can take 5–30 minutes to propagate routing to an active
+   revision. During that window, every request returns a Google HTML
+   404, which looks like a broken deploy but is not. Confirm the
+   revision is ready first:
 
    ```
-   curl https://<service-url>/healthz
+   gcloud run services describe design-compare-receiver --region <region> \
+     --format 'value(status.conditions)'
    ```
 
-   must answer `ok`. Then, in the app settings, change the webhook URL
-   from `https://placeholder.invalid/webhook` to
+   The revision is ready when the `Ready` condition shows `True`.
+
+   Smoke-test the signature gate:
+
+   ```
+   curl -s -o /dev/null -w "%{http_code}" \
+     -X POST https://<service-url>/webhook \
+     -H "Content-Type: application/json" \
+     -d '{}'
+   ```
+
+   must print `401` (unsigned request rejected; the container is
+   reachable). Note: `GET /healthz` is intercepted by Cloud Run's
+   own front end on this service and never reaches the container.
+
+   Then, in the app settings, change the webhook URL from
+   `https://placeholder.invalid/webhook` to
    `https://<service-url>/webhook` — and update `app/manifest.json`
    **and** `tests/integration/test_app_manifest_contract.py` in the
    same PR, so the contract follows reality (see
@@ -124,7 +150,7 @@ and harmless.
 The first end-to-end install journey. Each step depends on the one
 before; stop and diagnose at the first cross that fails.
 
-- [ ] Cloud Run service responds at `/healthz` with `ok`.
+- [ ] Cloud Run service signature gate reachable: `curl -s -o /dev/null -w "%{http_code}" -X POST https://<service-url>/webhook -H "Content-Type: application/json" -d '{}'` → `401`. (Note: `GET /healthz` is intercepted by Cloud Run's front end; use the POST test.)
 - [ ] Webhook URL in GitHub App settings → **Active** and pointing at
       the Cloud Run service URL (`/webhook` suffix).
 - [ ] **Issues permission approved.**  GitHub App settings →

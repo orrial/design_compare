@@ -1670,6 +1670,98 @@ release per DEPLOY.md's update rule.
 Requirements: `.requirements/20261208T221000Z_m7c_cloud_run_staging/REQUIREMENTS.md`
 · Step: `.system_design/steps/m7c_cloud_run_staging.md`
 
+## M7d — semantics verification (DC-26)
+
+The six facts M7b hedged are resolved against the live app. Three
+manifest-flow facts from DC-23 are added in comment 12668; three DEPLOY.md
+issues found during the 2026-12-09 staging deploy are folded into scope
+(comment 12963).
+
+**Registration-flow facts (confirmed).**
+
+- **GitHub accepts a non-resolvable webhook host** at registration time:
+  `https://placeholder.invalid/webhook` was accepted in the 2026-12-09
+  registration — the RFC 6761 `.invalid` TLD guarantee is honoured.
+- **Redirect `code` semantics**: single-use, expires within the
+  one-hour flow bound (GitHub Docs). No live verification required.
+- **Webhook-secret rotation**: settings-page overwrite works blind —
+  an operator procedure, not load-bearing for the receiver.
+
+**Receiver-semantic facts (confirmed from docs/community).**
+
+- **`sender.login` for app-dispatched runs** = `<slug>[bot]` =
+  `design-compare[bot]`. GitHub community documentation confirms all of
+  `sender.login`, `github.actor`, `github.triggering_actor`,
+  `workflow_run.actor`, and `workflow_run.triggering_actor` show the app
+  installation bot identity when the app dispatches a workflow via an
+  installation token. The origin gate (`sender == config.app_bot_login`)
+  works as written; the "fail closed until verified" caveat in M7b is
+  lifted.
+
+- **`inputs` in `workflow_run` payload** = NOT present. The GitHub REST
+  API schema for the workflow run object contains no `inputs` field (confirmed
+  against the `2022-11-28` stable API). `run.get("inputs") or {}` returns
+  `{}` in every delivery; the second PR-resolution source is a silent no-op.
+  Code handles this gracefully already.
+
+- **`head_sha` for app-dispatched runs** = the dispatched ref's tip (default
+  branch HEAD), NOT the PR head SHA. GitHub Docs: "For `workflow_dispatch`,
+  `GITHUB_SHA` is the last commit on `GITHUB_REF`", and the receiver
+  dispatches with `ref = default_branch`. Consequence: `list_runs_for_head(
+  full_name, pr_head_sha)` never finds app-dispatched runs, so the R4 dispatch
+  skip is a no-op for redeliveries. The concurrency group (`cancel-in-progress:
+  true`) in the reusable workflow provides the safety net: a re-dispatch
+  cancels the current run and starts fresh with the same inputs, producing the
+  same result. No code change; comments updated in `dispatch()`.
+
+- **`installation_repositories` `selected → all`** = `repositories_added` is
+  empty when the selection mode changes from `selected` to `all` (GitHub
+  webhook docs). Receiver skips such deliveries (empty array guard in R3).
+
+- **Redelivery GUID reuse** = confirmed, documented, non-load-bearing (R9).
+
+**Facts pending live evidence (scope not closed).**
+
+- **`run-name` for `startup_failure`**: expected to be rendered, because the
+  typical `startup_failure` scenario (invalid `uses:` path — wrong engine SHA
+  in the welcome PR's caller) produces a workflow run from syntactically valid
+  YAML with fully supplied inputs. GitHub would evaluate `run-name` before
+  attempting to load the reusable workflow. If confirmed, the third
+  PR-resolution source (`_RUN_NAME` regex) is the only fallback for such runs.
+  Live evidence required: trigger a `startup_failure` by deploying a caller
+  that pins a non-existent engine SHA and inspect `workflow_run.name` in the
+  webhook delivery log.
+
+- **Artifact retention across re-run attempts**: expected that
+  `GET /repos/{r}/actions/runs/{id}/artifacts` still lists attempt-1 artifacts
+  for an attempt-2 completion (supporting the M7b design decision not to
+  require attempt equality). Live evidence required: re-run a failed job and
+  confirm the artifact list.
+
+**DEPLOY.md fixes (folded from comment 12963).**
+
+Three issues found during the 2026-12-09 staging deploy:
+
+1. **Step 4 build command.** `gcloud builds submit --tag <tag> --file
+   app/Dockerfile .` fails: `--file` is not a recognized flag of `gcloud builds
+   submit`, and a bare `--tag` only works when the Dockerfile is at the workspace
+   root. Fix: a new `app/cloudbuild.yaml` with a Docker build step sets `--file
+   app/Dockerfile` explicitly; step 4 updated to `--config app/cloudbuild.yaml
+   --substitutions _IMAGE=<tag>`.
+
+2. **GET /healthz intercepted.** Cloud Run's front end intercepts `GET /healthz`
+   and returns a 1568-byte HTML 404 before the container. The correct smoke test
+   is `POST /webhook` with an empty JSON body → `401` (unsigned request rejected;
+   container reachable). The receiver's `/healthz` handler is kept for local use.
+
+3. **Routing propagation delay.** A fresh GCP project's Cloud Run front end can
+   take 5–30 minutes to propagate routing. During that window every request
+   returns a Google HTML 404, indistinguishable from a broken deploy. A warning
+   with the `gcloud run services describe` readiness check now precedes step 6.
+
+Requirements: `.requirements/20261209T183015Z_dc26_semantics_verification/REQUIREMENTS.md`
+· Step: `.system_design/steps/m7d_semantics_verification.md`
+
 ## M4c — one versioned agent contract, `fidelity.json` (DC-17)
 
 The report folder held N+1 files: a `<browser>.fidelity.json` per

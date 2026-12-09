@@ -1,0 +1,21 @@
+# Cloud Build config for the design-compare receiver image.
+# The Dockerfile lives at app/Dockerfile (not the workspace root), so
+# gcloud builds submit --tag does not work directly — this config
+# passes --file explicitly to the Docker builder.
+#
+# Usage from the repo root:
+#   gcloud builds submit \
+#     --config app/cloudbuild.yaml \
+#     --substitutions _IMAGE=<region>-docker.pkg.dev/<project>/<repo>/design-compare-receiver:v1 \
+#     .
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - build
+      - '-t'
+      - '$_IMAGE'
+      - '-f'
+      - app/Dockerfile
+      - .
+images:
+  - '$_IMAGE'

@@ -385,22 +385,27 @@ next step.
 | Comments: create `POST /repos/{o}/{r}/issues/{n}/comments` `{body}`; list with `per_page`/`page`; update `PATCH /repos/{o}/{r}/issues/comments/{id}`; creating/updating requires the **Issues repository permission (write)** — PR conversation comments are issue comments, so the manifest must request `issues: write` (R7) | [Issue comments](https://docs.github.com/en/rest/issues/comments) |
 | Webhook payloads include `sender` — "a GitHub user" — for most payloads, identifying the user who triggered the event, occasionally the `ghost` placeholder; handlers must not assume it always names the cause | [Webhook events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads) |
 
-**Facts deliberately not relied on (live-verified at DC-26 before
-staging):** the exact `sender`/triggering-actor value GitHub records
-for app-dispatched runs (R5's origin gate fails closed until then);
-whether dispatch inputs surface in the `workflow_run` payload;
-whether the `run-name` renders for a `startup_failure` run; whether
-attempt-1 artifacts remain listed for a re-run's attempt 2; the exact
-`startup_failure` conclusion semantics; **the `head_sha` GitHub
-records for an app-dispatched run** — the webhook's field may hold
-the dispatched ref's (default-branch) tip rather than the PR head,
-which is why the verdict's staleness gate compares the resolution
-source's head SHA (record/inputs/run-name), and why the R4 skip's
-head-sha filter may then find no run: in that case a redelivered PR
-delivery re-dispatches (converging via the caller's per-PR
-concurrency group) and DC-26's fact decides whether the skip must be
-re-bound to the record/run-name. Redelivery's GUID reuse is
-documented but not load-bearing (R9).
+**Facts verified at DC-26 (2026-12-09):**
+
+- **`sender.login` for app-dispatched runs** = `design-compare[bot]`.
+  The origin gate works as written; the "fail closed" caveat is lifted.
+- **`inputs` in `workflow_run` payload** = NOT present (GitHub REST API
+  schema). The second PR-resolution source is a silent no-op.
+- **`head_sha` for app-dispatched runs** = default branch tip, NOT PR
+  head SHA. `list_runs_for_head(full_name, pr_head_sha)` never finds
+  app-dispatched runs; the concurrency group is the safety net.
+- **`installation_repositories` `selected → all`** = `repositories_added`
+  is empty; receiver skips such deliveries (R3 empty-array guard).
+- **Redelivery GUID reuse** = confirmed, non-load-bearing (R9).
+
+**Facts pending live evidence:**
+
+- **`run-name` for `startup_failure`** — expected rendered; needs live
+  evidence (trigger `startup_failure`, inspect `workflow_run.name`).
+- **Artifact retention across re-run attempts** — expected retained;
+  needs live evidence. Already handled in code.
+
+Redelivery's GUID reuse is documented but not load-bearing (R9).
 
 ## Out of scope
 
