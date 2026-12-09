@@ -61,14 +61,38 @@ class Prepared:
             measure folder is added when the plan file is written.
         _temp: The temporary folder holding the manifests and plan files;
             :meth:`cleanup` removes it.
+        _state_refresh: ``(source, target)`` pairs for every configured
+            login storage state: source is the original file on the
+            project root, target is the staged copy inside ``_temp``.
+            :meth:`refresh_login_states` re-copies source → target so
+            the measuring child sees the files the app wrote at startup.
     """
 
     plans: dict[str, dict[str, Any]]
     _temp: tempfile.TemporaryDirectory
+    _state_refresh: tuple[tuple[Path, Path], ...]
 
     def cleanup(self) -> None:
         """Remove the temporary folder the manifests and plans were written to."""
         self._temp.cleanup()
+
+    def refresh_login_states(self) -> None:
+        """Re-copy login state files from their project originals into the staged copies.
+
+        Some projects (e.g. ``uml_tool``) mint login storage state files at
+        app startup with a freshly generated key. Because :func:`prepare`
+        stages the copies *before* the app starts, those copies are stale by
+        the time the measuring child reads them. Calling this method after
+        :func:`run.await_app` replaces each staged copy with the current
+        on-disk content, so the measuring child authenticates correctly
+        (DC-41).
+
+        Raises:
+            OSError: When a source file cannot be read or its staged copy
+                cannot be written.
+        """
+        for source, target in self._state_refresh:
+            shutil.copy2(source, target)
 
 
 def prepare(cfg: Any) -> Prepared:
@@ -110,11 +134,14 @@ def prepare(cfg: Any) -> Prepared:
         fonts = Path(temp.name) / "fonts"
         shutil.copytree(cfg.font_source_dir, fonts)
         staged: dict[str, str] = {}
+        state_refresh: list[tuple[Path, Path]] = []
         for persona, rel in cfg.login_storage_state_paths.items():
+            source = cfg.project_root / rel
             target = Path(temp.name) / "states" / rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(cfg.project_root / rel, target)
+            shutil.copy2(source, target)
             staged[persona] = str(target)
+            state_refresh.append((source, target))
         screens: list[dict[str, Any]] = []
         for index, screen in enumerate(marked):
             entry = dict(screen)
@@ -159,7 +186,7 @@ def prepare(cfg: Any) -> Prepared:
             }
             for browser in cfg.browser_projects
         }
-        return Prepared(plans, temp)
+        return Prepared(plans, temp, tuple(state_refresh))
     except BaseException:
         temp.cleanup()
         raise
