@@ -79,8 +79,8 @@ class Prepared:
     def refresh_login_states(self) -> None:
         """Re-copy login state files from their project originals into the staged copies.
 
-        Some projects (e.g. ``uml_tool``) mint login storage state files at
-        app startup with a freshly generated key. Because :func:`prepare`
+        Some projects mint login storage state files at app startup with a
+        freshly generated key. Because :func:`prepare`
         stages the copies *before* the app starts, those copies are stale by
         the time the measuring child reads them. Calling this method after
         :func:`run.await_app` replaces each staged copy with the current
