@@ -52,5 +52,6 @@ Implemented in PR #7, branch `dc26-semantics-verification`.
 No receiver logic changes: all confirmed facts match M7b assumptions.
 F5 and F8 add explanatory comments only. DEPLOY.md fixes all confirmed
 by the 2026-12-09 staging deploy experience (comment 12963 on DC-26).
-F6/F7 require owner live verification; added to J0 checklist as
-explicit items.
+F6/F7 require owner live verification; documented in REQUIREMENTS.md
+as pending live evidence. Not added to J0 checklist (no requirement
+demands it; existing checklist items 8/10 cover F7 indirectly).
