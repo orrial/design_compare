@@ -88,16 +88,13 @@ manifest, so the contract pins only what the receiver depends on.
    | Contents          | Read and write    |
    | Actions           | Read and write    |
    | Pull requests     | Read and write    |
+   | Workflows         | Read and write    |
+   | Issues            | Read and write    |
    | Metadata          | Read-only (fixed) |
 
    Webhook: **Active**. Subscribed events: `pull_request`,
    `workflow_run`. (`installation` and `installation_repositories` are
-   delivered to every app and are not listed as subscriptions.) Until
-   M7c the webhook URL is the `placeholder.invalid` placeholder, which
-   never resolves by design — failed deliveries in the app's webhook
-   log are expected and harmless. (If GitHub's registration form were
-   to reject the placeholder host, swap in any URL you control until
-   the M7c update and note it in the checklist below.) The
+   delivered to every app and are not listed as subscriptions.) The
    manifest's literal `write` values are what render as "Read and
    write" here — compare against `app/manifest.json`, which
    `tests/integration/test_app_manifest_contract.py` pins.
@@ -107,21 +104,22 @@ manifest, so the contract pins only what the receiver depends on.
 
 ## When the receiver exists (M7c)
 
-App settings → change the webhook URL from the
-`https://placeholder.invalid/webhook` placeholder to the Cloud Run
-receiver URL — and update `app/manifest.json` **and**
-`tests/integration/test_app_manifest_contract.py` in the same PR, so
-the contract follows reality. Keep the app private (`public: false`)
-until the M8 publish runbook says otherwise.
+Done (DC-42, 2026-12-09): webhook URL updated to
+`https://design-compare-receiver-4sj3vol2pa-ew.a.run.app/webhook` in
+`app/manifest.json` and `tests/integration/test_app_manifest_contract.py`.
+
+The operator must also update the **GitHub App settings** at
+`github.com/settings/apps/design-compare` → Webhook URL to match, so
+GitHub starts routing real deliveries to the Cloud Run receiver.
 
 ## Completion checklist (fill in at registration — non-secrets only)
 
-- [*] Registered on (date):
+- [*] Registered on (date): 2026-12-09
 - [*] App id: 6132333
 - [*] Slug: design-compare
 - [*] html_url: https://github.com/apps/design-compare
-- [*] Permissions page verified (contents / actions / pull requests
-      Read and write, metadata Read-only, webhook active)
+- [*] Permissions page verified (contents / actions / pull requests /
+      workflows / issues Read and write, metadata Read-only, webhook active)
 - [*] `pem` + `webhook_secret` + `client_id` + `client_secret` in the
       operator secret store
-- [ ] `register.html` deleted
+- [*] `register.html` deleted
