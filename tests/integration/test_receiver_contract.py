@@ -496,3 +496,19 @@ def test_each_contract_rule_fails_when_it_is_broken() -> None:
     """
     for name, broken_check in _mutations():
         assert broken_check() != [], name
+
+
+def test_scaffold_paths_match_config_template() -> None:
+    """The contract path constants equal design_export_path/field from the config template.
+
+    The welcome PR writes five files; the last three land where the engine
+    will look for them based on the values in design-compare.json.  If the
+    contract constants ever drift from the template defaults the engine and
+    the welcome PR will disagree on where the files are.
+    """
+    import json as _json
+    config = _json.loads(_SKELETON.read_bytes())
+    export = config["design_export_path"]
+    assert CONTRACT.MAP_PATH == f"{export}/{config['map_path']}"
+    assert CONTRACT.ROUTES_PATH == f"{export}/{config['route_manifest_path']}"
+    assert CONTRACT.PERSONAS_PATH == f"{export}/{config['persona_list_path']}"

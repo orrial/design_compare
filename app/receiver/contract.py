@@ -51,6 +51,13 @@ COMMENT_BODY_LIMIT = 65536
 #: (``engine/config.py``), kept in sync by contract test, not copied.
 CONFIG_FILENAME = "design-compare.json"
 
+#: Paths of the three design-export scaffold files the welcome PR creates.
+#: Values must equal ``design_export_path/field`` from the config skeleton
+#: (kept in sync by contract test, not copied).
+MAP_PATH = "design-export/map.json"
+ROUTES_PATH = "design-export/routes.json"
+PERSONAS_PATH = "design-export/personas.json"
+
 #: The permissions the receiver's installation token needs: exactly the
 #: manifest's ``default_permissions``. Metadata read is granted to
 #: every app and cannot be requested, so it is absent here by

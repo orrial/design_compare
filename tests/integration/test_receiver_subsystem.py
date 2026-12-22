@@ -708,7 +708,7 @@ def _seed_pull(world, number: int, head_sha: str = _HEAD, repo: str = _REPOSITOR
 
 
 def test_a_welcome_delivery_opens_one_pull_request(world) -> None:
-    """A documented installation.created yields exactly one welcome PR with both files."""
+    """A documented installation.created yields exactly one welcome PR with all five files."""
     status, _ = world.deliver("installation", _fixture("installation.created.json"))
     assert status == 200
     number = world.github.open_pull_for(_REPOSITORY, contract.WELCOME_BRANCH)
@@ -719,6 +719,11 @@ def test_a_welcome_delivery_opens_one_pull_request(world) -> None:
     assert b"orrial/design_compare/.github/workflows/design-compare.yml@" + b"b" * 40 in caller
     skeleton = world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.CONFIG_FILENAME)]
     assert skeleton == (_ROOT / "app" / "templates" / "design-compare.json").read_bytes()
+    # DC-46: three design-export scaffold files must also land on the branch.
+    templates = _ROOT / "app" / "templates" / "design-export"
+    assert world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.MAP_PATH)] == (templates / "map.json").read_bytes()
+    assert world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.ROUTES_PATH)] == (templates / "routes.json").read_bytes()
+    assert world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.PERSONAS_PATH)] == (templates / "personas.json").read_bytes()
 
 
 def test_the_same_welcome_delivery_again_writes_nothing(world) -> None:

@@ -145,6 +145,9 @@ class Receiver:
 
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.CALLER_PATH, rendering.render_caller(self.config.engine_repository, self.config.engine_sha).encode("utf-8"))
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.CONFIG_FILENAME, rendering.skeleton_bytes())
+        self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.MAP_PATH, rendering.scaffold_map_bytes())
+        self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.ROUTES_PATH, rendering.scaffold_routes_bytes())
+        self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.PERSONAS_PATH, rendering.scaffold_personas_bytes())
 
         try:
             session.create_pull(

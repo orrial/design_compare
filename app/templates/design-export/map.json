@@ -1,0 +1,7 @@
+{
+  "schema": 2,
+  "_comment": "Screen map for design-compare. Add one entry per screen to `screens`, with `marked: true` to enable comparison. The `title` must match the page title in your design export HTML. See engine/samples/map.json for a full annotated example.",
+  "defaults": { "layout_px": 8, "delta_e": 3.0 },
+  "never_compared": [],
+  "screens": []
+}
