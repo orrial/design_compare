@@ -48,7 +48,7 @@ CANONICAL: dict[str, Any] = {
     "public": True,
     "redirect_url": "http://127.0.0.1:8799/registered",
     "hook_attributes": {
-        "url": "https://design-compare-receiver-4sj3vol2pa-ew.a.run.app/webhook",
+        "url": "https://design-compare-receiver-810375498693.europe-west1.run.app/webhook",
         "active": True,
     },
     "default_events": ["pull_request", "workflow_run"],
