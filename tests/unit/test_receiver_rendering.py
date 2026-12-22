@@ -1,12 +1,13 @@
-"""Unit tests for the receiver's welcome-PR rendering (DC-24, R3, R7).
+"""Unit tests for the receiver's welcome-PR rendering (DC-24, DC-46, R3, R7).
 
-The welcome pull request carries exactly two files: the caller
-workflow rendered from the committed template with the deployment's
-engine pin, and the config skeleton's bytes unchanged. Tests prove the
-rendering is a clean substitution, that the skeleton travels
-byte-for-byte, and that nothing speculative is added.
+The welcome pull request carries five files: the caller workflow rendered from
+the committed template with the deployment's engine pin, the config skeleton,
+and three design-export scaffold files (map, routes, personas). Tests prove the
+rendering is a clean substitution, that verbatim files travel byte-for-byte,
+and that the scaffolds are structurally valid JSON.
 Traces to R3/R7 in
-``.requirements/20261129T220531Z_m7b_receiver/REQUIREMENTS.md``.
+``.requirements/20261129T220531Z_m7b_receiver/REQUIREMENTS.md`` and
+DC-46 in ``.requirements/20261222T150000Z_dc46_design_export_scaffold/REQUIREMENTS.md``.
 """
 
 from __future__ import annotations
@@ -18,9 +19,14 @@ from types import ModuleType
 
 import yaml
 
+import json
+
 _ROOT = Path(__file__).resolve().parents[2]
 _RECEIVER = _ROOT / "app" / "receiver"
 _SKELETON = _ROOT / "app" / "templates" / "design-compare.json"
+_SCAFFOLD_MAP = _ROOT / "app" / "templates" / "design-export" / "map.json"
+_SCAFFOLD_ROUTES = _ROOT / "app" / "templates" / "design-export" / "routes.json"
+_SCAFFOLD_PERSONAS = _ROOT / "app" / "templates" / "design-export" / "personas.json"
 
 _ENGINE_REPOSITORY = "orrial/design_compare"
 _ENGINE_SHA = "b" * 40
@@ -91,3 +97,36 @@ def test_rendering_is_deterministic() -> None:
     assert first == second
     assert "__ENGINE_REPOSITORY__" not in first
     assert "__ENGINE_SHA__" not in first
+
+
+def test_scaffold_map_travels_byte_for_byte() -> None:
+    """The map scaffold the welcome PR writes is the committed template, unchanged."""
+    assert RENDERING.scaffold_map_bytes() == _SCAFFOLD_MAP.read_bytes()
+
+
+def test_scaffold_routes_travels_byte_for_byte() -> None:
+    """The routes scaffold the welcome PR writes is the committed template, unchanged."""
+    assert RENDERING.scaffold_routes_bytes() == _SCAFFOLD_ROUTES.read_bytes()
+
+
+def test_scaffold_personas_travels_byte_for_byte() -> None:
+    """The personas scaffold the welcome PR writes is the committed template, unchanged."""
+    assert RENDERING.scaffold_personas_bytes() == _SCAFFOLD_PERSONAS.read_bytes()
+
+
+def test_scaffold_map_is_valid_json_with_schema_2() -> None:
+    """The map scaffold parses as JSON, declares schema 2, and has defaults and screens keys."""
+    parsed = json.loads(RENDERING.scaffold_map_bytes())
+    assert parsed["schema"] == 2
+    assert "defaults" in parsed
+    assert "screens" in parsed
+
+
+def test_scaffold_routes_is_a_json_array() -> None:
+    """The routes scaffold parses as a JSON array."""
+    assert isinstance(json.loads(RENDERING.scaffold_routes_bytes()), list)
+
+
+def test_scaffold_personas_is_a_json_array() -> None:
+    """The personas scaffold parses as a JSON array."""
+    assert isinstance(json.loads(RENDERING.scaffold_personas_bytes()), list)
