@@ -512,3 +512,8 @@ def test_scaffold_paths_match_config_template() -> None:
     assert CONTRACT.MAP_PATH == f"{export}/{config['map_path']}"
     assert CONTRACT.ROUTES_PATH == f"{export}/{config['route_manifest_path']}"
     assert CONTRACT.PERSONAS_PATH == f"{export}/{config['persona_list_path']}"
+
+
+def test_setup_workflow_path_constant() -> None:
+    """SETUP_WORKFLOW_PATH names the correct location inside a target repo."""
+    assert CONTRACT.SETUP_WORKFLOW_PATH == ".github/workflows/design-compare-setup.yml"

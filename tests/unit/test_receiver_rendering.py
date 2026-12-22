@@ -130,3 +130,10 @@ def test_scaffold_routes_is_a_json_array() -> None:
 def test_scaffold_personas_is_a_json_array() -> None:
     """The personas scaffold parses as a JSON array."""
     assert isinstance(json.loads(RENDERING.scaffold_personas_bytes()), list)
+
+
+def test_setup_workflow_travels_byte_for_byte() -> None:
+    """setup_workflow_bytes() equals the committed template file verbatim."""
+    _TEMPLATES = Path(__file__).resolve().parents[2] / "app" / "templates"
+    expected = (_TEMPLATES / "design-compare.setup.yml").read_bytes()
+    assert RENDERING.setup_workflow_bytes() == expected

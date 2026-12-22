@@ -708,7 +708,7 @@ def _seed_pull(world, number: int, head_sha: str = _HEAD, repo: str = _REPOSITOR
 
 
 def test_a_welcome_delivery_opens_one_pull_request(world) -> None:
-    """A documented installation.created yields exactly one welcome PR with all five files."""
+    """A documented installation.created yields exactly one welcome PR with all six files."""
     status, _ = world.deliver("installation", _fixture("installation.created.json"))
     assert status == 200
     number = world.github.open_pull_for(_REPOSITORY, contract.WELCOME_BRANCH)
@@ -724,6 +724,7 @@ def test_a_welcome_delivery_opens_one_pull_request(world) -> None:
     assert world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.MAP_PATH)] == (templates / "map.json").read_bytes()
     assert world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.ROUTES_PATH)] == (templates / "routes.json").read_bytes()
     assert world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.PERSONAS_PATH)] == (templates / "personas.json").read_bytes()
+    assert world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.SETUP_WORKFLOW_PATH)] == (_ROOT / "app" / "templates" / "design-compare.setup.yml").read_bytes()
 
 
 def test_the_same_welcome_delivery_again_writes_nothing(world) -> None:
@@ -774,9 +775,13 @@ def test_the_default_branch_is_never_written_by_the_welcome_flow(world) -> None:
     """Across the whole welcome flow, no write lands on a default branch (R-H8)."""
     world.deliver("installation", _fixture("installation.created.json"))
     world.deliver("installation_repositories", _fixture("installation_repositories.added.json"))
+    _allowed_workflow_names = {
+        contract.CALLER_PATH.rsplit("/", 1)[-1],
+        contract.SETUP_WORKFLOW_PATH.rsplit("/", 1)[-1],
+    }
     for method, path, _auth, _body in world.github.calls:
         if method in ("PUT", "PATCH", "DELETE"):
-            assert ".github/workflows/" not in path or contract.CALLER_PATH.rsplit("/", 1)[-1] in path
+            assert ".github/workflows/" not in path or any(n in path for n in _allowed_workflow_names)
     # No default-branch file keys were created.
     written_branches = {branch for (_repo, branch, _path) in world.github.contents}
     assert written_branches <= {contract.WELCOME_BRANCH}
@@ -1201,8 +1206,8 @@ def test_no_receiver_call_ever_deletes_merges_or_writes_other_workflow_files(wor
         assert method != "DELETE", path
         assert "merge" not in path, path
         if ".github/workflows/" in path and method == "PUT":
-            assert contract.CALLER_PATH in path
-            # The caller file may only be written onto the welcome
+            assert contract.CALLER_PATH in path or contract.SETUP_WORKFLOW_PATH in path
+            # The workflow files may only be written onto the welcome
             # branch — the body's branch field is the write's target.
             assert contract.WELCOME_BRANCH in str(body), path
         if method == "POST" and "git/refs" in path:

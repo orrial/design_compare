@@ -1,11 +1,12 @@
 """Welcome-PR file rendering for the design-compare receiver.
 
-The welcome pull request carries five files: the caller workflow, rendered
+The welcome pull request carries six files: the caller workflow, rendered
 from the committed template by substituting the deployment's engine pin; the
-config skeleton, whose committed bytes travel unchanged; and three design-export
+config skeleton, whose committed bytes travel unchanged; three design-export
 scaffold files (map, routes, personas) whose committed bytes also travel
-unchanged.  This module is the only place any of those files' content is
-produced.
+unchanged; and the setup GitHub Actions workflow that auto-populates the map
+from canvas HTML files.  This module is the only place any of those files'
+content is produced.
 """
 
 from __future__ import annotations
@@ -24,6 +25,9 @@ _SCAFFOLD_DIR = Path(__file__).resolve().parents[1] / "templates" / "design-expo
 _MAP_PATH = _SCAFFOLD_DIR / "map.json"
 _ROUTES_PATH = _SCAFFOLD_DIR / "routes.json"
 _PERSONAS_PATH = _SCAFFOLD_DIR / "personas.json"
+
+#: The setup GitHub Actions workflow template, read at call time.
+_SETUP_WORKFLOW_PATH = Path(__file__).resolve().parents[1] / "templates" / "design-compare.setup.yml"
 
 #: The two placeholders the template carries (pinned by the m6b suite,
 #: which also proves each occurs exactly once).
@@ -90,3 +94,14 @@ def scaffold_personas_bytes() -> bytes:
         The exact bytes of ``app/templates/design-export/personas.json``.
     """
     return _PERSONAS_PATH.read_bytes()
+
+
+def setup_workflow_bytes() -> bytes:
+    """Read the setup GitHub Actions workflow's committed bytes.
+
+    Returns:
+        The exact bytes of ``app/templates/design-compare.setup.yml``; the
+        welcome PR writes them unchanged so the target repo gets the
+        auto-map-population workflow on the welcome branch.
+    """
+    return _SETUP_WORKFLOW_PATH.read_bytes()
