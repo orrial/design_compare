@@ -1,10 +1,11 @@
 """Welcome-PR file rendering for the design-compare receiver.
 
-The welcome pull request carries exactly two files: the caller
-workflow, rendered from the committed template by substituting the
-deployment's engine pin, and the config skeleton, whose committed
-bytes travel unchanged. This module is the only place either file's
-content is produced.
+The welcome pull request carries five files: the caller workflow, rendered
+from the committed template by substituting the deployment's engine pin; the
+config skeleton, whose committed bytes travel unchanged; and three design-export
+scaffold files (map, routes, personas) whose committed bytes also travel
+unchanged.  This module is the only place any of those files' content is
+produced.
 """
 
 from __future__ import annotations
@@ -17,6 +18,12 @@ _TEMPLATE_PATH = Path(__file__).resolve().parents[1] / "templates" / "design-com
 
 #: The committed config skeleton, read at call time for the same reason.
 _SKELETON_PATH = Path(__file__).resolve().parents[1] / "templates" / "design-compare.json"
+
+#: The design-export scaffold templates, read at call time.
+_SCAFFOLD_DIR = Path(__file__).resolve().parents[1] / "templates" / "design-export"
+_MAP_PATH = _SCAFFOLD_DIR / "map.json"
+_ROUTES_PATH = _SCAFFOLD_DIR / "routes.json"
+_PERSONAS_PATH = _SCAFFOLD_DIR / "personas.json"
 
 #: The two placeholders the template carries (pinned by the m6b suite,
 #: which also proves each occurs exactly once).
@@ -54,3 +61,32 @@ def skeleton_bytes() -> bytes:
         documented, commented skeleton.
     """
     return _SKELETON_PATH.read_bytes()
+
+
+def scaffold_map_bytes() -> bytes:
+    """Read the design-export map scaffold's committed bytes.
+
+    Returns:
+        The exact bytes of ``app/templates/design-export/map.json``; the
+        welcome PR writes them unchanged so installers get the documented
+        schema-2 skeleton.
+    """
+    return _MAP_PATH.read_bytes()
+
+
+def scaffold_routes_bytes() -> bytes:
+    """Read the design-export routes scaffold's committed bytes.
+
+    Returns:
+        The exact bytes of ``app/templates/design-export/routes.json``.
+    """
+    return _ROUTES_PATH.read_bytes()
+
+
+def scaffold_personas_bytes() -> bytes:
+    """Read the design-export personas scaffold's committed bytes.
+
+    Returns:
+        The exact bytes of ``app/templates/design-export/personas.json``.
+    """
+    return _PERSONAS_PATH.read_bytes()
