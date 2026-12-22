@@ -95,6 +95,9 @@ MAP_PATH = "design-export/map.json"
 ROUTES_PATH = "design-export/routes.json"
 PERSONAS_PATH = "design-export/personas.json"
 
+#: Path of the setup GitHub Actions workflow the welcome PR creates.
+SETUP_WORKFLOW_PATH = ".github/workflows/design-compare-setup.yml"
+
 #: The permissions the receiver's installation token needs: exactly the
 #: manifest's ``default_permissions``. Metadata read is granted to
 #: every app and cannot be requested, so it is absent here by

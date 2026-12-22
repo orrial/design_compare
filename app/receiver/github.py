@@ -69,8 +69,9 @@ def check_write(path: str, branch: str, *, delete: bool = False) -> str | None:
     if delete:
         return "the receiver never deletes repository files"
     under_workflows = path.startswith(_WORKFLOWS_DIR)
-    if under_workflows and path != contract.CALLER_PATH:
-        return f"the only workflow file the receiver writes is {contract.CALLER_PATH}, not {path}"
+    _allowed_workflows = {contract.CALLER_PATH, contract.SETUP_WORKFLOW_PATH}
+    if under_workflows and path not in _allowed_workflows:
+        return f"the only workflow files the receiver writes are {_allowed_workflows}, not {path}"
     return None
 
 

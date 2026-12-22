@@ -148,6 +148,7 @@ class Receiver:
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.MAP_PATH, rendering.scaffold_map_bytes())
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.ROUTES_PATH, rendering.scaffold_routes_bytes())
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.PERSONAS_PATH, rendering.scaffold_personas_bytes())
+        self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.SETUP_WORKFLOW_PATH, rendering.setup_workflow_bytes())
 
         try:
             session.create_pull(

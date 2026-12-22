@@ -1,0 +1,65 @@
+name: Update design-compare map
+
+on:
+  push:
+    paths:
+      - 'design-export/**/*.html'
+
+jobs:
+  update-map:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Scan canvases and update map.json
+        run: |
+          python3 - << 'PYEOF'
+          import json, re
+          from pathlib import Path
+
+          config = json.loads(Path("design-compare.json").read_text())
+          export_dir = Path(config["design_export_path"])
+          map_path = export_dir / config["map_path"]
+
+          map_data = json.loads(map_path.read_text())
+          existing = {s["title"] for s in map_data.get("screens", [])}
+
+          added = []
+          for canvas_dir in sorted(export_dir.iterdir()):
+              if not canvas_dir.is_dir():
+                  continue
+              html_files = list(canvas_dir.glob("*.html"))
+              if not html_files:
+                  continue
+              html = html_files[0].read_text()
+              m = re.search(r'type="__bundler/template">(.+?)</script>', html, re.DOTALL)
+              if not m:
+                  continue
+              template_html = json.loads(m.group(1))
+              for tm in re.finditer(r'<iframe[^>]+title="([^"]+)"', template_html):
+                  title = tm.group(1)
+                  if title not in existing:
+                      map_data["screens"].append(
+                          {"title": title, "marked": False, "route": "REPLACE-ME"}
+                      )
+                      existing.add(title)
+                      added.append(title)
+
+          if added:
+              map_path.write_text(json.dumps(map_data, indent=2) + "\n")
+              print(f"Added {len(added)} screen(s): {added}")
+          else:
+              print("No new screens found.")
+          PYEOF
+
+      - name: Commit and push updated map
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet design-export/map.json; then
+            git add design-export/map.json
+            git commit -m "chore: update design-compare map from canvas files [skip ci]"
+            git push
+          fi
