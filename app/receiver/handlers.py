@@ -218,6 +218,10 @@ class Receiver:
 
         # Idempotency under redelivery: a run of the caller for this
         # head already exists (any status) — dispatch nothing.
+        # DC-26 F8: app-dispatched runs record head_sha = default branch
+        # tip, not the PR head SHA, so this filter never finds them.
+        # The reusable workflow's concurrency group (cancel-in-progress)
+        # bounds re-dispatches; correctness is preserved.
         head_sha = str(pull_request["head"]["sha"])
         for run in session.list_runs_for_head(full_name, head_sha):
             if run.get("path") == contract.CALLER_PATH:
@@ -320,6 +324,9 @@ class Receiver:
         candidates: list[tuple[int, str]] = []
         if record is not None:
             candidates.append((int(record["pull_request_number"]), str(record["pull_request_head_sha"])))
+        # DC-26 F5: inputs are NOT present in the workflow_run payload
+        # (GitHub REST API schema has no inputs field on the run object).
+        # This branch is a no-op in practice; kept for forward compatibility.
         inputs = run.get("inputs") or {}
         if isinstance(inputs, dict) and str(inputs.get("pull_request_number", "")).isdigit():
             candidates.append(

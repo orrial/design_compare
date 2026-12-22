@@ -738,6 +738,10 @@ def run(
             app = spawn_app(cfg.app_start_command, cwd=cfg.project_root, app_user=app_user)
             try:
                 await_app(app, address=cfg.app_address, ready_seconds=effective_ready, probe=probe)
+                # Projects that mint login states at startup (DC-41) have written
+                # fresh files by the time we reach here. Re-stage so the measuring
+                # child reads the post-start content, not the pre-start snapshot.
+                prepared.refresh_login_states()
                 # Measuring runs while the app is up; the plan is already built.
                 measure.measure(prepared, measure_dir)
                 # A run whose app died along the way must not end green.
