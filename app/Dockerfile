@@ -13,6 +13,7 @@
 # privilege inside the container mirrors the workflows' app-user wall.
 FROM python:3.12-slim
 
+COPY app/templates /app/templates
 COPY app/receiver /app/receiver
 RUN pip install --no-cache-dir cryptography \
     && useradd --system --no-create-home receiver
