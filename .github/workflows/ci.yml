@@ -331,3 +331,29 @@ jobs:
 
       - name: Compare the uploads with the plain run
         run: python scripts/compare_dry_run_outputs.py "$RUNNER_TEMP/plain/report" "$RUNNER_TEMP/uploaded"
+
+  welcome-prepop-integration:
+    # Live check: the receiver's canvas pre-population pipeline runs against
+    # the real orrial/uml_tool repo.  Requires DC_UML_TOOL_TOKEN — a GitHub
+    # PAT with contents:read on orrial/uml_tool — stored as a repository
+    # secret.  Add it once with:
+    #   gh secret set DC_UML_TOOL_TOKEN --body <token>
+    # The test fails with a clear message when the secret is absent so a
+    # missing or expired token does not silently produce a green build.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: [unit-and-contract-tests]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip && python -m pip install pytest cryptography
+      - name: Run the live pre-population integration test
+        env:
+          DC_UML_TOOL_TOKEN: ${{ secrets.DC_UML_TOOL_TOKEN }}
+        run: python -m pytest tests/integration/test_welcome_live_integration.py -v
