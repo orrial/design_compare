@@ -15,6 +15,8 @@ FROM python:3.12-slim
 
 COPY app/templates /app/templates
 COPY app/receiver /app/receiver
+# handlers.py adds ../scripts to sys.path at runtime to import map_updater.
+COPY app/scripts /app/scripts
 RUN pip install --no-cache-dir cryptography \
     && useradd --system --no-create-home receiver
 
