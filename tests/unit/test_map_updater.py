@@ -38,8 +38,16 @@ def _load(name: str, path: Path) -> ModuleType:
 
 MAP_UPDATER = _load("map_updater_under_test", _SCRIPTS / "map_updater.py")
 
-# Minimal canvas HTML bundle with two screens.
-_CANVAS_HTML = (
+# Canvas in the current text/x-dc format (STATES keys are screen names).
+_CANVAS_XDC = (
+    '<!DOCTYPE html><html><body>'
+    '<script type="text/x-dc">'
+    'const STATES = {"Screen One": {"s": {}}, "Screen Two": {"s": {}}};'
+    '</script></body></html>'
+)
+
+# Canvas in the legacy __bundler/template format (iframe titles are screen names).
+_CANVAS_BUNDLER = (
     '<!DOCTYPE html><html><head></head><body>'
     '<script type="__bundler/template">'
     '"<html><body>'
@@ -49,7 +57,10 @@ _CANVAS_HTML = (
     '</script></body></html>'
 )
 
-# Canvas HTML with no __bundler/template block.
+# Alias used by most tests — the current format.
+_CANVAS_HTML = _CANVAS_XDC
+
+# Canvas HTML with no recognised block.
 _CANVAS_NO_TEMPLATE = "<!DOCTYPE html><html><body></body></html>"
 
 _EMPTY_MAP: dict = {
@@ -158,7 +169,7 @@ def test_existing_entries_are_not_modified(tmp_path: Path) -> None:
 
 
 def test_canvas_with_no_bundler_template_is_skipped(tmp_path: Path) -> None:
-    """A canvas file without a __bundler/template block is ignored gracefully."""
+    """A canvas file without any recognised block is ignored gracefully."""
     _write_canvas(tmp_path, "canvas", _CANVAS_NO_TEMPLATE)
     map_path = tmp_path / "map.json"
     map_path.write_text(json.dumps(_EMPTY_MAP), encoding="utf-8")
@@ -166,3 +177,38 @@ def test_canvas_with_no_bundler_template_is_skipped(tmp_path: Path) -> None:
     added = MAP_UPDATER.update(tmp_path, map_path)
 
     assert added == []
+
+
+def test_xdc_format_extracts_states_keys(tmp_path: Path) -> None:
+    """Titles are extracted from STATES keys in the text/x-dc format."""
+    _write_canvas(tmp_path, "canvas", _CANVAS_XDC)
+    map_path = tmp_path / "map.json"
+    map_path.write_text(json.dumps(_EMPTY_MAP), encoding="utf-8")
+
+    added = MAP_UPDATER.update(tmp_path, map_path)
+
+    assert added == ["Screen One", "Screen Two"]
+
+
+def test_bundler_template_format_still_works(tmp_path: Path) -> None:
+    """Legacy __bundler/template iframe-title extraction is still supported."""
+    _write_canvas(tmp_path, "canvas", _CANVAS_BUNDLER)
+    map_path = tmp_path / "map.json"
+    map_path.write_text(json.dumps(_EMPTY_MAP), encoding="utf-8")
+
+    added = MAP_UPDATER.update(tmp_path, map_path)
+
+    assert added == ["Screen One", "Screen Two"]
+
+
+def test_dc_html_extension_is_found(tmp_path: Path) -> None:
+    """Files with the .dc.html extension are discovered and parsed."""
+    canvas_dir = tmp_path / "canvas"
+    canvas_dir.mkdir()
+    (canvas_dir / "canvas.dc.html").write_text(_CANVAS_XDC, encoding="utf-8")
+    map_path = tmp_path / "map.json"
+    map_path.write_text(json.dumps(_EMPTY_MAP), encoding="utf-8")
+
+    added = MAP_UPDATER.update(tmp_path, map_path)
+
+    assert added == ["Screen One", "Screen Two"]

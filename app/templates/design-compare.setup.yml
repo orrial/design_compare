@@ -3,7 +3,9 @@ name: Update design-compare map
 on:
   push:
     paths:
+      - '**/*.dc.html'
       - 'design-export/**/*.html'
+  workflow_dispatch:
 
 jobs:
   update-map:
@@ -26,26 +28,44 @@ jobs:
           map_data = json.loads(map_path.read_text())
           existing = {s["title"] for s in map_data.get("screens", [])}
 
+          def titles_from_xdc(html):
+              m = re.search(r'const STATES\s*=\s*(\{)', html)
+              if not m:
+                  return []
+              start, depth = m.start(1), 0
+              for i, ch in enumerate(html[start:]):
+                  if ch == '{': depth += 1
+                  elif ch == '}':
+                      depth -= 1
+                      if depth == 0:
+                          try: return list(json.loads(html[start:start+i+1]).keys())
+                          except: return []
+              return []
+
+          def titles_from_bundler(html):
+              m = re.search(r'type="__bundler/template">(.+?)</script>', html, re.DOTALL)
+              if not m: return []
+              try: tmpl = json.loads(m.group(1))
+              except: return []
+              return re.findall(r'<iframe[^>]+title="([^"]+)"', tmpl)
+
           added = []
           for canvas_dir in sorted(export_dir.iterdir()):
               if not canvas_dir.is_dir():
                   continue
-              html_files = list(canvas_dir.glob("*.html"))
+              html_files = sorted(canvas_dir.glob("*.dc.html")) or sorted(canvas_dir.glob("*.html"))
               if not html_files:
                   continue
-              html = html_files[0].read_text()
-              m = re.search(r'type="__bundler/template">(.+?)</script>', html, re.DOTALL)
-              if not m:
-                  continue
-              template_html = json.loads(m.group(1))
-              for tm in re.finditer(r'<iframe[^>]+title="([^"]+)"', template_html):
-                  title = tm.group(1)
-                  if title not in existing:
-                      map_data["screens"].append(
-                          {"title": title, "marked": False, "route": "REPLACE-ME"}
-                      )
-                      existing.add(title)
-                      added.append(title)
+              for html_file in html_files:
+                  html = html_file.read_text()
+                  titles = titles_from_xdc(html) or titles_from_bundler(html)
+                  for title in titles:
+                      if title not in existing:
+                          map_data["screens"].append(
+                              {"title": title, "marked": False, "route": "REPLACE-ME"}
+                          )
+                          existing.add(title)
+                          added.append(title)
 
           if added:
               map_path.write_text(json.dumps(map_data, indent=2) + "\n")
@@ -58,8 +78,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet design-export/map.json; then
-            git add design-export/map.json
+          MAP_PATH=$(python3 -c "import json; c=json.load(open('design-compare.json')); print(c['design_export_path']+'/'+c['map_path'])")
+          if ! git diff --quiet "$MAP_PATH"; then
+            git add "$MAP_PATH"
             git commit -m "chore: update design-compare map from canvas files [skip ci]"
             git push
           fi
