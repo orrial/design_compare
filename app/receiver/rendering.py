@@ -11,6 +11,7 @@ content is produced.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 #: The committed caller template, read at call time so a redeployed
@@ -105,3 +106,55 @@ def setup_workflow_bytes() -> bytes:
         auto-map-population workflow on the welcome branch.
     """
     return _SETUP_WORKFLOW_PATH.read_bytes()
+
+
+def populated_map_bytes(titles: list[str]) -> bytes:
+    """Build a schema-2 map with one stub entry per canvas title.
+
+    Loads the committed scaffold template to inherit ``defaults``,
+    ``never_compared``, and the guiding comment, then replaces the
+    ``screens`` array with one stub entry per title.
+
+    Args:
+        titles: Screen titles extracted from the canvas export.  An empty
+            list produces a valid schema-2 map with an empty ``screens``
+            array.
+
+    Returns:
+        UTF-8 bytes of a JSON object ready to write as ``map.json``.
+    """
+    base = json.loads(_MAP_PATH.read_bytes())
+    base["screens"] = [
+        {"title": t, "marked": False, "route": "REPLACE-ME"} for t in titles
+    ]
+    return json.dumps(base, indent=2).encode("utf-8")
+
+
+def populated_personas_bytes(demos: list[str]) -> bytes:
+    """Build ``personas.json`` from canvas-extracted demo strings.
+
+    Args:
+        demos: Demo/persona identifiers extracted from the canvas export.
+            Falls back to ``["active"]`` when empty.
+
+    Returns:
+        UTF-8 bytes of a JSON array ready to write as ``personas.json``.
+    """
+    # Canvas may carry no demo data; the engine requires at least one entry.
+    result = demos if demos else ["active"]
+    return json.dumps(result).encode("utf-8")
+
+
+def populated_routes_bytes(screens: list[str]) -> bytes:
+    """Build ``routes.json`` from canvas-extracted screen slugs.
+
+    Each slug is prefixed with ``/`` to form a valid route path.
+
+    Args:
+        screens: Screen slug strings extracted from the canvas export.
+            An empty list produces an empty JSON array.
+
+    Returns:
+        UTF-8 bytes of a JSON array ready to write as ``routes.json``.
+    """
+    return json.dumps(["/" + s for s in screens]).encode("utf-8")
