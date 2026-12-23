@@ -212,3 +212,137 @@ def test_dc_html_extension_is_found(tmp_path: Path) -> None:
     added = MAP_UPDATER.update(tmp_path, map_path)
 
     assert added == ["Screen One", "Screen Two"]
+
+
+# ---------------------------------------------------------------------------
+# DC-44: extract_states_data tests
+# ---------------------------------------------------------------------------
+
+# xdc canvas with demo/screen on two entries and one entry without either.
+_CANVAS_XDC_WITH_STATES = (
+    '<!DOCTYPE html><html><body>'
+    '<script type="text/x-dc">'
+    'const STATES = {'
+    '"Overview": {"s": {"demo": "admin", "screen": "overview"}}, '
+    '"Dashboard": {"s": {"demo": "user", "screen": "dashboard"}}, '
+    '"Sign_in": {"s": {}}'
+    '};'
+    '</script></body></html>'
+)
+
+# xdc canvas where one entry has only s.demo and another has only s.screen.
+_CANVAS_XDC_ASYMMETRIC = (
+    '<!DOCTYPE html><html><body>'
+    '<script type="text/x-dc">'
+    'const STATES = {'
+    '"DemoOnly": {"s": {"demo": "admin"}}, '
+    '"ScreenOnly": {"s": {"screen": "home"}}'
+    '};'
+    '</script></body></html>'
+)
+
+# xdc canvas where both entries share the same s.demo value.
+_CANVAS_XDC_SHARED_DEMO = (
+    '<!DOCTYPE html><html><body>'
+    '<script type="text/x-dc">'
+    'const STATES = {'
+    '"Screen A": {"s": {"demo": "admin", "screen": "screen_a"}}, '
+    '"Screen B": {"s": {"demo": "admin", "screen": "screen_b"}}'
+    '};'
+    '</script></body></html>'
+)
+
+# xdc canvas where no entry has s.demo or s.screen.
+_CANVAS_XDC_NO_DEMOS_SCREENS = (
+    '<!DOCTYPE html><html><body>'
+    '<script type="text/x-dc">'
+    'const STATES = {"Screen One": {"s": {}}, "Screen Two": {"s": {}}};'
+    '</script></body></html>'
+)
+
+
+def test_extract_states_data_full() -> None:
+    """extract_states_data returns titles, demos, and screens from a full xdc canvas.
+
+    Traces to DC-44 AC-1.
+    """
+    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_XDC_WITH_STATES)
+
+    assert titles == ["Overview", "Dashboard", "Sign_in"]
+    assert demos == ["admin", "user"]
+    assert screens == ["/overview", "/dashboard"]
+
+
+def test_extract_states_data_skips_missing_demo_and_screen() -> None:
+    """Entries without s.demo or s.screen are silently skipped.
+
+    Traces to DC-44 AC-2.
+    """
+    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_XDC_WITH_STATES)
+
+    # "Sign_in" has s={} — only the two entries with both keys contribute.
+    assert demos == ["admin", "user"]
+    assert screens == ["/overview", "/dashboard"]
+
+
+def test_extract_states_data_no_demo_no_screen() -> None:
+    """When no entry has s.demo or s.screen, demos and screens are empty.
+
+    Traces to DC-44 AC-3.
+    """
+    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_XDC_NO_DEMOS_SCREENS)
+
+    assert titles == ["Screen One", "Screen Two"]
+    assert demos == []
+    assert screens == []
+
+
+def test_extract_states_data_bundler_format() -> None:
+    """Legacy bundler format yields titles but empty demos and screens.
+
+    Traces to DC-44 AC-4.
+    """
+    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_BUNDLER)
+
+    assert titles == ["Screen One", "Screen Two"]
+    assert demos == []
+    assert screens == []
+
+
+def test_extract_states_data_no_block() -> None:
+    """HTML with no recognised block returns three empty lists.
+
+    Traces to DC-44 AC-5.
+    """
+    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_NO_TEMPLATE)
+
+    assert titles == []
+    assert demos == []
+    assert screens == []
+
+
+def test_extract_states_data_independent_skips() -> None:
+    """s.demo and s.screen are skipped independently per entry.
+
+    One entry with only s.demo, another with only s.screen. Each key is
+    collected from the entry that has it, regardless of the other.
+
+    Traces to DC-44 AC-2.
+    """
+    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_XDC_ASYMMETRIC)
+
+    assert titles == ["DemoOnly", "ScreenOnly"]
+    assert demos == ["admin"]    # only DemoOnly contributes
+    assert screens == ["/home"]  # only ScreenOnly contributes
+
+
+def test_extract_states_data_deduplicates() -> None:
+    """Shared s.demo values are deduplicated in insertion order.
+
+    Traces to DC-44 AC-1.
+    """
+    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_XDC_SHARED_DEMO)
+
+    assert titles == ["Screen A", "Screen B"]
+    assert demos == ["admin"]  # appears twice in source, returned once
+    assert screens == ["/screen_a", "/screen_b"]
