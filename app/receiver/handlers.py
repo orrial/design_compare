@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import contract
 import events
@@ -29,6 +30,7 @@ import rendering
 import settings as config_module
 import signature as signature_module
 import verdict as verdict_module
+from map_updater import extract_states_data
 
 
 class Rejected(Exception):
@@ -143,11 +145,42 @@ class Receiver:
         else:
             session.update_branch(full_name, contract.WELCOME_BRANCH, head)
 
+        # Attempt to populate scaffolds from canvas files on the default branch.
+        # Any exception (API error, parse failure, truncated tree) silently falls
+        # back to empty scaffold bytes so the welcome PR is never blocked.
+        map_bytes = rendering.scaffold_map_bytes()
+        routes_bytes = rendering.scaffold_routes_bytes()
+        personas_bytes = rendering.scaffold_personas_bytes()
+        try:
+            paths = session.list_tree(full_name, head)
+            canvas_paths = [
+                p for p in paths
+                if p.endswith(".dc.html") and p.startswith("design-export/")
+            ]
+            if canvas_paths:
+                titles: list[str] = []
+                demos: list[str] = []
+                screens: list[str] = []
+                for canvas_path in canvas_paths:
+                    content = session.read_file(full_name, canvas_path, head)
+                    t, d, s = extract_states_data(content)
+                    titles.extend(t)
+                    demos.extend(d)
+                    screens.extend(s)
+                # extract_states_data already prefixes each slug with "/";
+                # populated_routes_bytes adds its own "/" — strip first to prevent "//slug".
+                screens_clean = [sc.lstrip("/") for sc in screens]
+                map_bytes = rendering.populated_map_bytes(titles)
+                personas_bytes = rendering.populated_personas_bytes(demos)
+                routes_bytes = rendering.populated_routes_bytes(screens_clean)
+        except Exception:
+            pass
+
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.CALLER_PATH, rendering.render_caller(self.config.engine_repository, self.config.engine_sha).encode("utf-8"))
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.CONFIG_FILENAME, rendering.skeleton_bytes())
-        self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.MAP_PATH, rendering.scaffold_map_bytes())
-        self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.ROUTES_PATH, rendering.scaffold_routes_bytes())
-        self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.PERSONAS_PATH, rendering.scaffold_personas_bytes())
+        self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.MAP_PATH, map_bytes)
+        self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.ROUTES_PATH, routes_bytes)
+        self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.PERSONAS_PATH, personas_bytes)
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.SETUP_WORKFLOW_PATH, rendering.setup_workflow_bytes())
 
         try:

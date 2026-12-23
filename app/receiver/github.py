@@ -315,8 +315,16 @@ class Session:
 
         Raises:
             ApiError: On a non-2xx response.
+            ApiError: When the GitHub response reports ``truncated: true``,
+                indicating the tree is too large to return in one call.
+                Callers that want best-effort results on large repos should
+                handle this explicitly; the welcome-PR flow falls back to
+                empty scaffolds.
         """
-        data = self.get_json(f"/repos/{repo}/git/trees/{sha}?recursive=1")
+        path = f"/repos/{repo}/git/trees/{sha}?recursive=1"
+        data = self.get_json(path)
+        if data.get("truncated"):
+            raise ApiError(206, "tree response is truncated; repo may be too large", path)
         return [item["path"] for item in data.get("tree", [])]
 
     def read_file(self, repo: str, path: str, ref: str) -> str:
