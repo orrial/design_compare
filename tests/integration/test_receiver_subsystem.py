@@ -118,6 +118,10 @@ class FakeGitHub:
         self.fail_dispatch = False
         self.fail_artifact_download = False
         self.calls: list[tuple[str, str, str, bytes]] = []
+        # Tree state: (repo, sha) -> list of file paths.
+        self.trees: dict[tuple[str, str], list[str]] = {}
+        # SHAs for which the tree response reports truncated: true.
+        self.truncated_shas: set[tuple[str, str]] = set()
 
     def open_pull_for(self, repo: str, branch: str) -> int | None:
         """Find an open pull request whose head is the given branch.
@@ -352,6 +356,19 @@ class FakeGitHub:
                         comment["body"] = payload["body"]
                         return 200, {"id": comment_id}
             return 404, {"message": "Not Found"}
+
+        # Git tree (recursive).
+        if method == "GET" and rest[:2] == ["git", "trees"] and len(rest) == 3:
+            sha = rest[2]
+            paths = self.trees.get((repo, sha))
+            if paths is None:
+                return 404, {"message": "Not Found"}
+            truncated = (repo, sha) in self.truncated_shas
+            return 200, {
+                "sha": sha,
+                "truncated": truncated,
+                "tree": [{"path": p, "type": "blob", "sha": "0" * 40} for p in paths],
+            }
 
         return 404, {"message": f"unhandled {method} {path}"}
 
@@ -785,6 +802,122 @@ def test_the_default_branch_is_never_written_by_the_welcome_flow(world) -> None:
     # No default-branch file keys were created.
     written_branches = {branch for (_repo, branch, _path) in world.github.contents}
     assert written_branches <= {contract.WELCOME_BRANCH}
+
+
+def test_welcome_populates_scaffold_from_canvas_data(world) -> None:
+    """A tree with a .dc.html canvas file produces populated scaffold files (AC1, AC4).
+
+    When the target repo carries a canvas bundle in design-export/, the welcome
+    PR writes map.json with real screen entries, personas.json with real demo
+    names, and routes.json with real slugs — all derived from the STATES block.
+    Every route must carry exactly one leading slash (double-slash guard, AC4).
+    """
+    _CANVAS_HTML = (
+        'const STATES = {"Home": {"s": {"demo": "admin", "screen": "home"}},'
+        ' "Login": {"s": {"demo": "user"}}}'
+    )
+    canvas_bytes = _CANVAS_HTML.encode("utf-8")
+    head = "c" * 40
+    world.github.trees[(_REPOSITORY, head)] = ["design-export/canvas.dc.html"]
+    world.github.contents[(_REPOSITORY, head, "design-export/canvas.dc.html")] = canvas_bytes
+
+    status, _ = world.deliver("installation", _fixture("installation.created.json"))
+    assert status == 200
+    assert world.github.open_pull_for(_REPOSITORY, contract.WELCOME_BRANCH) is not None
+
+    map_data = json.loads(world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.MAP_PATH)])
+    assert map_data["screens"], "map.json must have at least one screen entry"
+
+    personas = json.loads(world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.PERSONAS_PATH)])
+    assert personas != ["active"], "personas.json must reflect canvas demos, not the fallback"
+
+    routes = json.loads(world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.ROUTES_PATH)])
+    assert routes != [], "routes.json must list at least one slug"
+    assert all(r.startswith("/") and not r.startswith("//") for r in routes), (
+        "each route must carry exactly one leading slash"
+    )
+
+
+def test_welcome_deduplicates_demos_and_screens_across_canvas_files(world) -> None:
+    """Two canvas files sharing a demo or screen produce no duplicates in the scaffolds.
+
+    ``extract_states_data`` deduplicates within a single file, but the per-file
+    lists are merged with ``extend()``, which can re-introduce duplicates when
+    two canvases share the same demo name or screen slug. The integration code
+    must deduplicate the aggregated lists before passing them to the populated
+    rendering functions.
+    """
+    _CANVAS_A = (
+        'const STATES = {"Home": {"s": {"demo": "admin", "screen": "home"}},'
+        ' "About": {"s": {"demo": "admin", "screen": "about"}}}'
+    )
+    _CANVAS_B = (
+        'const STATES = {"Login": {"s": {"demo": "admin", "screen": "login"}}}'
+    )
+    head = "c" * 40
+    world.github.trees[(_REPOSITORY, head)] = [
+        "design-export/canvas_a.dc.html",
+        "design-export/canvas_b.dc.html",
+    ]
+    world.github.contents[(_REPOSITORY, head, "design-export/canvas_a.dc.html")] = _CANVAS_A.encode("utf-8")
+    world.github.contents[(_REPOSITORY, head, "design-export/canvas_b.dc.html")] = _CANVAS_B.encode("utf-8")
+
+    status, _ = world.deliver("installation", _fixture("installation.created.json"))
+    assert status == 200
+
+    personas = json.loads(world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.PERSONAS_PATH)])
+    assert personas == list(dict.fromkeys(personas)), "personas.json must contain no duplicates"
+    assert personas.count("admin") == 1, "demo 'admin' shared by both canvases must appear exactly once"
+
+    routes = json.loads(world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.ROUTES_PATH)])
+    assert routes == list(dict.fromkeys(routes)), "routes.json must contain no duplicates"
+
+
+def test_welcome_falls_back_to_empty_scaffolds_when_tree_raises(world) -> None:
+    """A tree API error falls back silently; the welcome PR is still created (AC2).
+
+    When list_tree raises (404 from FakeGitHub for an unregistered sha), the
+    welcome flow must not propagate the error — it writes the committed empty
+    scaffold bytes and opens the pull request exactly as if no canvas existed.
+    """
+    templates = _ROOT / "app" / "templates" / "design-export"
+    # No entry in world.github.trees -> FakeGitHub returns 404 -> ApiError -> fallback.
+    status, _ = world.deliver("installation", _fixture("installation.created.json"))
+    assert status == 200
+    assert world.github.open_pull_for(_REPOSITORY, contract.WELCOME_BRANCH) is not None
+    assert world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.MAP_PATH)] == (templates / "map.json").read_bytes()
+    assert world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.ROUTES_PATH)] == (templates / "routes.json").read_bytes()
+    assert world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.PERSONAS_PATH)] == (templates / "personas.json").read_bytes()
+
+
+def test_welcome_falls_back_to_empty_scaffolds_when_tree_truncated(world) -> None:
+    """A truncated tree triggers the fallback; the welcome PR is still created (AC3).
+
+    When GitHub returns a tree response with ``truncated: true`` (very large
+    repo), ``list_tree`` raises and the flow falls back to empty scaffolds rather
+    than writing a silently incomplete scaffold.
+
+    The canvas content is also registered so that if truncation were NOT detected
+    (i.e. list_tree returned the partial path list), read_file would succeed and
+    the scaffold would be populated — causing the template-bytes assertion below
+    to fail. This makes the test actually sensitive to the truncation detection.
+    """
+    templates = _ROOT / "app" / "templates" / "design-export"
+    head = "c" * 40
+    _CANVAS_HTML = (
+        'const STATES = {"Home": {"s": {"demo": "admin", "screen": "home"}}}'
+    )
+    # Register the tree AND the canvas content: if list_tree did not raise on
+    # truncation the handler would read the file, produce a populated scaffold,
+    # and the template-bytes assertion below would fail — a true signal.
+    world.github.trees[(_REPOSITORY, head)] = ["design-export/canvas.dc.html"]
+    world.github.contents[(_REPOSITORY, head, "design-export/canvas.dc.html")] = _CANVAS_HTML.encode("utf-8")
+    world.github.truncated_shas.add((_REPOSITORY, head))
+
+    status, _ = world.deliver("installation", _fixture("installation.created.json"))
+    assert status == 200
+    assert world.github.open_pull_for(_REPOSITORY, contract.WELCOME_BRANCH) is not None
+    assert world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.MAP_PATH)] == (templates / "map.json").read_bytes()
 
 
 # -- Flow: dispatch (R-H2) ---------------------------------------------------
