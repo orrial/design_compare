@@ -137,3 +137,71 @@ def test_setup_workflow_travels_byte_for_byte() -> None:
     _TEMPLATES = Path(__file__).resolve().parents[2] / "app" / "templates"
     expected = (_TEMPLATES / "design-compare.setup.yml").read_bytes()
     assert RENDERING.setup_workflow_bytes() == expected
+
+
+# ---------------------------------------------------------------------------
+# DC-46: populated rendering functions
+# ---------------------------------------------------------------------------
+
+
+def test_populated_map_bytes_produces_valid_json() -> None:
+    """populated_map_bytes returns bytes that parse as a JSON dict (AC1)."""
+    result = json.loads(RENDERING.populated_map_bytes(["Home"]))
+    assert isinstance(result, dict)
+
+
+def test_populated_map_bytes_empty_produces_schema2_empty_screens() -> None:
+    """populated_map_bytes([]) yields schema-2 JSON with an empty screens array (AC2)."""
+    result = json.loads(RENDERING.populated_map_bytes([]))
+    assert result["schema"] == 2
+    assert result["screens"] == []
+
+
+def test_populated_map_bytes_produces_one_stub_per_title() -> None:
+    """Each title maps to one stub entry with marked=False and route=REPLACE-ME (AC3)."""
+    result = json.loads(RENDERING.populated_map_bytes(["Home", "Settings"]))
+    assert len(result["screens"]) == 2
+    for screen in result["screens"]:
+        assert screen["marked"] is False
+        assert screen["route"] == "REPLACE-ME"
+
+
+def test_populated_map_bytes_round_trip() -> None:
+    """json.loads round-trip confirms exact structure for a known title list (AC2, AC3)."""
+    result = json.loads(RENDERING.populated_map_bytes(["Alpha", "Beta"]))
+    assert result["schema"] == 2
+    assert result["screens"] == [
+        {"title": "Alpha", "marked": False, "route": "REPLACE-ME"},
+        {"title": "Beta", "marked": False, "route": "REPLACE-ME"},
+    ]
+
+
+def test_populated_personas_bytes_passthrough() -> None:
+    """populated_personas_bytes returns the given demos as a JSON array (AC4)."""
+    demos = ["light", "dark"]
+    assert json.loads(RENDERING.populated_personas_bytes(demos)) == demos
+
+
+def test_populated_personas_bytes_empty_falls_back_to_active() -> None:
+    """populated_personas_bytes([]) returns [\"active\"] as the fallback (AC5)."""
+    assert json.loads(RENDERING.populated_personas_bytes([])) == ["active"]
+
+
+def test_populated_routes_bytes_prefixes_slash() -> None:
+    """populated_routes_bytes prefixes each screen slug with / (AC6)."""
+    assert json.loads(RENDERING.populated_routes_bytes(["home", "settings"])) == [
+        "/home",
+        "/settings",
+    ]
+
+
+def test_populated_routes_bytes_empty_returns_empty_array() -> None:
+    """populated_routes_bytes([]) returns [] (AC7)."""
+    assert json.loads(RENDERING.populated_routes_bytes([])) == []
+
+
+def test_populated_rendering_functions_return_bytes() -> None:
+    """All three populated functions return bytes, not str (AC8)."""
+    assert isinstance(RENDERING.populated_map_bytes([]), bytes)
+    assert isinstance(RENDERING.populated_personas_bytes([]), bytes)
+    assert isinstance(RENDERING.populated_routes_bytes([]), bytes)
