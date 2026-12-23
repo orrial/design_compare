@@ -167,6 +167,13 @@ class Receiver:
                     titles.extend(t)
                     demos.extend(d)
                     screens.extend(s)
+                # Dedup across files: extract_states_data deduplicates within
+                # each file, but extend() across files can re-introduce duplicates
+                # when two canvases share a demo or screen slug. dict.fromkeys
+                # preserves insertion order while dropping duplicates.
+                titles = list(dict.fromkeys(titles))
+                demos = list(dict.fromkeys(demos))
+                screens = list(dict.fromkeys(screens))
                 # extract_states_data already prefixes each slug with "/";
                 # populated_routes_bytes adds its own "/" — strip first to prevent "//slug".
                 screens_clean = [sc.lstrip("/") for sc in screens]
