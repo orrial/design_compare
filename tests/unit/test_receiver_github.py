@@ -155,6 +155,29 @@ def test_read_file_decodes_base64_content() -> None:
     assert result == raw
 
 
+def test_read_file_decodes_base64_content_with_embedded_newlines() -> None:
+    """read_file tolerates the newlines GitHub embeds every 60 chars in content.
+
+    GitHub's real API encodes file content with ``base64.encodebytes``, which
+    inserts a ``\\n`` after every 60 output characters.  Python's
+    ``base64.b64decode`` silently discards non-alphabet bytes by default, so
+    the implementation handles this without any extra stripping.
+    """
+    import base64 as _b64
+
+    raw = "x" * 200  # long enough that encodebytes inserts several newlines
+    # Simulate GitHub's encoding: newline every 60 chars.
+    chunked = "\n".join(
+        _b64.b64encode(raw.encode()).decode()[i : i + 60]
+        for i in range(0, len(_b64.b64encode(raw.encode()).decode()), 60)
+    )
+    contents_response = {"path": "big.txt", "content": chunked, "sha": "e" * 40}
+    session = _session()
+    with patch("urllib.request.urlopen", return_value=_ok_response(contents_response)):
+        result = session.read_file("owner/repo", "big.txt", "main")
+    assert result == raw
+
+
 # ---------------------------------------------------------------------------
 # TC-04: read_file raises ApiError on a non-2xx response
 # ---------------------------------------------------------------------------
