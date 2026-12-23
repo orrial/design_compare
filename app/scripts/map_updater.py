@@ -13,6 +13,38 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
+
+
+def _parse_states_json(html: str) -> dict[str, Any] | None:
+    """Parse the STATES block from a canvas HTML bundle.
+
+    Walks the string from the opening brace of ``const STATES = { ... }`` to
+    find the balanced closing brace, then deserialises the JSON object.
+
+    Args:
+        html: The full HTML text of a canvas bundle.
+
+    Returns:
+        The parsed STATES dict, or ``None`` when no STATES block is present or
+        the block is not valid JSON.
+    """
+    m = re.search(r'const STATES\s*=\s*(\{)', html)
+    if not m:
+        return None
+    start = m.start(1)
+    depth = 0
+    for i, ch in enumerate(html[start:]):
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    return json.loads(html[start : start + i + 1])
+                except json.JSONDecodeError:
+                    return None
+    return None
 
 
 def _titles_from_xdc(html: str) -> list[str]:
@@ -28,24 +60,8 @@ def _titles_from_xdc(html: str) -> list[str]:
         A list of screen titles in declaration order, or an empty list when
         no ``STATES`` block is found.
     """
-    m = re.search(r'const STATES\s*=\s*(\{)', html)
-    if not m:
-        return []
-    # Walk the string to find the balanced closing brace of the STATES object.
-    start = m.start(1)
-    depth = 0
-    for i, ch in enumerate(html[start:]):
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                try:
-                    states = json.loads(html[start : start + i + 1])
-                    return list(states.keys())
-                except json.JSONDecodeError:
-                    return []
-    return []
+    states = _parse_states_json(html)
+    return list(states.keys()) if states is not None else []
 
 
 def _titles_from_bundler_template(html: str) -> list[str]:
@@ -108,33 +124,25 @@ def extract_states_data(html: str) -> tuple[list[str], list[str], list[str]]:
         ``/`` in declaration order. All three lists are empty when no
         recognised block is found.
     """
-    m = re.search(r'const STATES\s*=\s*(\{)', html)
-    if m:
-        start = m.start(1)
-        depth = 0
-        for i, ch in enumerate(html[start:]):
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    try:
-                        states = json.loads(html[start : start + i + 1])
-                    except json.JSONDecodeError:
-                        return [], [], []
-                    titles = list(states.keys())
-                    # Use dicts as ordered sets for insertion-order dedup.
-                    seen_demos: dict[str, None] = {}
-                    seen_screens: dict[str, None] = {}
-                    for entry in states.values():
-                        raw_s = entry.get("s") if isinstance(entry, dict) else None
-                        s = raw_s if isinstance(raw_s, dict) else {}
-                        if "demo" in s:
-                            seen_demos[s["demo"]] = None
-                        if "screen" in s:
-                            seen_screens["/" + s["screen"]] = None
-                    return titles, list(seen_demos), list(seen_screens)
-        return [], [], []
+    # Guard: if a STATES regex is present but _parse_states_json returns None
+    # (bad JSON or unclosed brace), preserve the original behaviour of
+    # returning empty lists rather than falling through to the bundler path.
+    if re.search(r'const STATES\s*=\s*\{', html):
+        states = _parse_states_json(html)
+        if states is None:
+            return [], [], []
+        titles = list(states.keys())
+        # Use dicts as ordered sets for insertion-order dedup.
+        seen_demos: dict[str, None] = {}
+        seen_screens: dict[str, None] = {}
+        for entry in states.values():
+            raw_s = entry.get("s") if isinstance(entry, dict) else None
+            s = raw_s if isinstance(raw_s, dict) else {}
+            if "demo" in s:
+                seen_demos[s["demo"]] = None
+            if "screen" in s:
+                seen_screens["/" + s["screen"]] = None
+        return titles, list(seen_demos), list(seen_screens)
 
     # Fall back to legacy bundler template for titles; demos and screens are
     # not available in this format.

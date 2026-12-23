@@ -261,6 +261,57 @@ _CANVAS_XDC_NO_DEMOS_SCREENS = (
 )
 
 
+# ---------------------------------------------------------------------------
+# _parse_states_json direct tests (DC-43 cleanup)
+# ---------------------------------------------------------------------------
+
+# A minimal xdc canvas with valid STATES JSON.
+_CANVAS_XDC_MINIMAL_STATES = (
+    '<!DOCTYPE html><html><body>'
+    '<script type="text/x-dc">'
+    'const STATES = {"A": {}};'
+    '</script></body></html>'
+)
+
+# A canvas whose STATES block is syntactically present but not valid JSON.
+_CANVAS_XDC_MALFORMED_STATES = (
+    '<!DOCTYPE html><html><body>'
+    '<script type="text/x-dc">'
+    'const STATES = { not: valid };'
+    '</script></body></html>'
+)
+
+
+def test_parse_states_json_valid_returns_dict() -> None:
+    """_parse_states_json returns the parsed dict for a well-formed STATES block.
+
+    Traces to DC-43 cleanup AC-2.
+    """
+    result = MAP_UPDATER._parse_states_json(_CANVAS_XDC_MINIMAL_STATES)
+
+    assert result == {"A": {}}
+
+
+def test_parse_states_json_bad_json_returns_none() -> None:
+    """_parse_states_json returns None when the STATES block is not valid JSON.
+
+    Exercises the JSONDecodeError guard path. Traces to DC-43 cleanup AC-2.
+    """
+    result = MAP_UPDATER._parse_states_json(_CANVAS_XDC_MALFORMED_STATES)
+
+    assert result is None
+
+
+def test_parse_states_json_no_block_returns_none() -> None:
+    """_parse_states_json returns None when no STATES block is present.
+
+    Traces to DC-43 cleanup AC-2.
+    """
+    result = MAP_UPDATER._parse_states_json(_CANVAS_NO_TEMPLATE)
+
+    assert result is None
+
+
 def test_extract_states_data_full() -> None:
     """extract_states_data returns titles, demos, and screens from a full xdc canvas.
 
@@ -269,18 +320,6 @@ def test_extract_states_data_full() -> None:
     titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_XDC_WITH_STATES)
 
     assert titles == ["Overview", "Dashboard", "Sign_in"]
-    assert demos == ["admin", "user"]
-    assert screens == ["/overview", "/dashboard"]
-
-
-def test_extract_states_data_skips_missing_demo_and_screen() -> None:
-    """Entries without s.demo or s.screen are silently skipped.
-
-    Traces to DC-44 AC-2.
-    """
-    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_XDC_WITH_STATES)
-
-    # "Sign_in" has s={} — only the two entries with both keys contribute.
     assert demos == ["admin", "user"]
     assert screens == ["/overview", "/dashboard"]
 
@@ -319,6 +358,19 @@ def test_extract_states_data_no_block() -> None:
     assert titles == []
     assert demos == []
     assert screens == []
+
+
+def test_extract_states_data_malformed_states_returns_empty() -> None:
+    """extract_states_data returns three empty lists when STATES JSON is malformed.
+
+    Exercises the guard path: STATES pattern present, _parse_states_json returns
+    None, falls back to ([], [], []) rather than the bundler template.
+
+    Traces to DC-43 cleanup AC-2.
+    """
+    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_XDC_MALFORMED_STATES)
+
+    assert (titles, demos, screens) == ([], [], [])
 
 
 def test_extract_states_data_independent_skips() -> None:
