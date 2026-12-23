@@ -89,6 +89,58 @@ def _extract_titles(html: str) -> list[str]:
     return titles
 
 
+def extract_states_data(html: str) -> tuple[list[str], list[str], list[str]]:
+    """Extract titles, persona demos, and route screens from a canvas HTML bundle.
+
+    Parses the ``text/x-dc`` STATES block first. Each state entry's ``s``
+    object may carry ``demo`` (a persona variant) and ``screen`` (a route
+    slug). Falls back to the legacy ``__bundler/template`` format for titles
+    when no STATES block is present; demos and screens are always empty in that
+    case.
+
+    Args:
+        html: The full HTML text of a canvas bundle.
+
+    Returns:
+        A 3-tuple ``(titles, demos, screens)`` where ``titles`` are STATES
+        top-level keys, ``demos`` are unique ``s.demo`` values in declaration
+        order, and ``screens`` are unique ``s.screen`` values prefixed with
+        ``/`` in declaration order. All three lists are empty when no
+        recognised block is found.
+    """
+    m = re.search(r'const STATES\s*=\s*(\{)', html)
+    if m:
+        start = m.start(1)
+        depth = 0
+        for i, ch in enumerate(html[start:]):
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        states = json.loads(html[start : start + i + 1])
+                    except json.JSONDecodeError:
+                        return [], [], []
+                    titles = list(states.keys())
+                    # Use dicts as ordered sets for insertion-order dedup.
+                    seen_demos: dict[str, None] = {}
+                    seen_screens: dict[str, None] = {}
+                    for entry in states.values():
+                        raw_s = entry.get("s") if isinstance(entry, dict) else None
+                        s = raw_s if isinstance(raw_s, dict) else {}
+                        if "demo" in s:
+                            seen_demos[s["demo"]] = None
+                        if "screen" in s:
+                            seen_screens["/" + s["screen"]] = None
+                    return titles, list(seen_demos), list(seen_screens)
+        return [], [], []
+
+    # Fall back to legacy bundler template for titles; demos and screens are
+    # not available in this format.
+    return _titles_from_bundler_template(html), [], []
+
+
 def update(export_dir: Path, map_path: Path) -> list[str]:
     """Add stub map entries for canvas screen titles not already in the map.
 
