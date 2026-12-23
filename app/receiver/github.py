@@ -300,6 +300,45 @@ class Session:
                 return None
             raise
 
+    def list_tree(self, repo: str, sha: str) -> list[str]:
+        """Return every file path in a commit tree.
+
+        Calls ``GET /repos/{repo}/git/trees/{sha}?recursive=1`` and
+        extracts the ``path`` field from each tree object.
+
+        Args:
+            repo: The repository as ``owner/repo``.
+            sha: The tree SHA (usually a commit SHA).
+
+        Returns:
+            A flat list of file paths in the tree.
+
+        Raises:
+            ApiError: On a non-2xx response.
+        """
+        data = self.get_json(f"/repos/{repo}/git/trees/{sha}?recursive=1")
+        return [item["path"] for item in data.get("tree", [])]
+
+    def read_file(self, repo: str, path: str, ref: str) -> str:
+        """Return a file's content as a UTF-8 string.
+
+        Calls ``GET /repos/{repo}/contents/{path}?ref={ref}`` and
+        base64-decodes the ``content`` field.
+
+        Args:
+            repo: The repository as ``owner/repo``.
+            path: The file's path.
+            ref: The branch, tag, or commit to read at.
+
+        Returns:
+            The file content decoded as a UTF-8 string.
+
+        Raises:
+            ApiError: On a non-2xx response.
+        """
+        data = self.get_json(f"/repos/{repo}/contents/{path}?ref={ref}")
+        return base64.b64decode(data["content"]).decode("utf-8")
+
     def get_pull(self, full_name: str, number: int) -> dict | None:
         """GET one pull request.
 
