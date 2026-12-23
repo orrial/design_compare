@@ -4,16 +4,21 @@ Calls the real GitHub API using a token from the ``DC_UML_TOOL_TOKEN``
 environment variable.  Fails with a clear message when the variable is not
 set so a missing CI secret does not silently produce a green build.
 
-The test proves that :meth:`github.Session.list_tree` finds canvas files at
-``design-export/`` in ``orrial/uml_tool``, that
-:func:`map_updater.extract_states_data` can parse their content, and that the
-resulting :func:`rendering.populated_personas_bytes` and
-:func:`rendering.populated_routes_bytes` differ from their scaffold fallbacks.
-This catches two failure modes the hermetic subsystem suite cannot:
+Two tests run against ``orrial/uml_tool``:
 
-- The canvas being at an unexpected path (e.g. ``design_export/`` with an
-  underscore), so the path filter matches nothing.
-- A canvas format change that makes ``extract_states_data`` return empty lists.
+``test_canvas_pipeline_produces_populated_scaffold``
+    Proves the pipeline *can* work: :meth:`github.Session.list_tree` finds
+    canvas files at ``design-export/``, :func:`map_updater.extract_states_data`
+    parses their content, and the populated scaffold bytes differ from the
+    fallback.  Catches canvas-moved-to-wrong-path and format-change regressions.
+
+``test_welcome_output_is_populated``
+    Proves the receiver *did* work: the welcome branch (or the default branch,
+    when the welcome PR has been merged) carries populated scaffold files, not
+    the empty-fallback bytes.  This test is **currently failing** when no welcome
+    branch exists or when it carries the scaffold fallback — which is exactly
+    the state we want to detect.  It passes only once the receiver has run and
+    written populated output.
 
 Requires ``DC_UML_TOOL_TOKEN`` — a GitHub personal access token with
 ``contents:read`` permission on ``orrial/uml_tool``.  To configure once::
@@ -26,7 +31,9 @@ Traces to DC-48 in
 
 from __future__ import annotations
 
+import base64
 import importlib.util
+import json
 import os
 import sys
 from pathlib import Path
@@ -148,4 +155,73 @@ def test_canvas_pipeline_produces_populated_scaffold() -> None:
     assert routes != _RENDERING.scaffold_routes_bytes(), (
         "populated_routes_bytes returned the scaffold fallback — "
         "screens list is empty or rendering is broken"
+    )
+
+
+def test_welcome_output_is_populated() -> None:
+    """The receiver's latest welcome run wrote populated scaffold files.
+
+    Checks the **actual output** in ``orrial/uml_tool``, not just that the
+    pipeline could work.  Passes in one of two states:
+
+    - The welcome PR has been merged (welcome-once guard fired): both
+      ``design-compare.json`` and ``design-compare.caller.yml`` are on the
+      default branch, and ``design-export/personas.json`` is populated.
+    - The welcome branch ``design-compare-welcome`` exists and its
+      ``design-export/personas.json`` is not the empty-fallback ``["active"]``.
+
+    Fails — and is expected to fail — when:
+
+    - No welcome branch exists and the welcome-once guard has not fired:
+      the receiver has not run yet or the branch was deleted.
+    - The welcome branch exists but carries the scaffold fallback: the
+      receiver ran but the pre-population block produced no output.
+    """
+    session = _GITHUB.Session("https://api.github.com", _token(), "0")
+    repo = session.get_repository(_TARGET_REPO)
+    default_branch = repo["default_branch"]
+
+    _CALLER_PATH = "design-compare.caller.yml"
+    _CONFIG_PATH = "design-compare.json"
+    _PERSONAS_PATH = "design-export/personas.json"
+    _WELCOME_BRANCH = "design-compare-welcome"
+    _SCAFFOLD_PERSONAS = ["active"]
+
+    def _decode(obj: dict) -> str:
+        return base64.b64decode(obj["content"].replace("\n", "")).decode("utf-8")
+
+    # Welcome-once guard: both files are on the default branch.
+    caller_on_default = session.get_contents(_TARGET_REPO, _CALLER_PATH, default_branch)
+    config_on_default = session.get_contents(_TARGET_REPO, _CONFIG_PATH, default_branch)
+    if caller_on_default and config_on_default:
+        # Welcome PR was merged.  Verify personas is populated on the default branch.
+        personas_obj = session.get_contents(_TARGET_REPO, _PERSONAS_PATH, default_branch)
+        assert personas_obj is not None, (
+            f"welcome-once guard fired but {_PERSONAS_PATH} is missing on {default_branch}"
+        )
+        assert json.loads(_decode(personas_obj)) != _SCAFFOLD_PERSONAS, (
+            f"{_PERSONAS_PATH} on {default_branch} is the empty scaffold fallback — "
+            "the welcome PR was merged before the receiver populated the files"
+        )
+        return
+
+    # Welcome PR not yet merged.  The welcome branch must exist.
+    welcome_head = session.get_branch_sha(_TARGET_REPO, _WELCOME_BRANCH)
+    assert welcome_head is not None, (
+        f"Branch '{_WELCOME_BRANCH}' does not exist and the welcome-once guard has not fired. "
+        "The receiver needs to be triggered: redeliver the installation webhook from "
+        "github.com/settings/apps/orrial-design-compare/advanced"
+    )
+
+    # Branch exists — verify the scaffold is populated, not the fallback.
+    personas_obj = session.get_contents(_TARGET_REPO, _PERSONAS_PATH, _WELCOME_BRANCH)
+    assert personas_obj is not None, (
+        f"{_PERSONAS_PATH} is missing on branch '{_WELCOME_BRANCH}'"
+    )
+    personas = json.loads(_decode(personas_obj))
+    assert personas != _SCAFFOLD_PERSONAS, (
+        f"{_PERSONAS_PATH} on '{_WELCOME_BRANCH}' is the empty scaffold fallback {_SCAFFOLD_PERSONAS!r}. "
+        "The receiver ran but the pre-population block produced no output — "
+        "check that the canvas is at design-export/*.dc.html on master and that "
+        "the receiver image has the DC-47 pre-population code."
     )
