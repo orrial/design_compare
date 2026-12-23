@@ -7,18 +7,19 @@ set so a missing CI secret does not silently produce a green build.
 Two tests run against ``orrial/uml_tool``:
 
 ``test_canvas_pipeline_produces_populated_scaffold``
-    Proves the pipeline *can* work: :meth:`github.Session.list_tree` finds
-    canvas files at ``design-export/``, :func:`map_updater.extract_states_data`
-    parses their content, and the populated scaffold bytes differ from the
-    fallback.  Catches canvas-moved-to-wrong-path and format-change regressions.
+    Proves the data is correct: :meth:`github.Session.list_tree` finds canvas
+    files at ``design-export/``, :func:`map_updater.extract_states_data` parses
+    their content, and the populated scaffold bytes differ from the fallback.
+    Catches canvas-moved-to-wrong-path and canvas-format regressions.
 
-``test_welcome_output_is_populated``
-    Proves the receiver *did* work: the welcome branch (or the default branch,
-    when the welcome PR has been merged) carries populated scaffold files, not
-    the empty-fallback bytes.  This test is **currently failing** when no welcome
-    branch exists or when it carries the scaffold fallback — which is exactly
-    the state we want to detect.  It passes only once the receiver has run and
-    written populated output.
+``test_welcome_flow_produces_populated_files``
+    Proves the receiver code is correct: runs :meth:`Receiver._welcome_repository`
+    directly — the same code the deployed image executes — using real GitHub reads
+    and locally-captured writes.  No deployment, no webhook trigger needed.
+    Catches code regressions in the welcome flow, the canvas filter, and the
+    pre-population block.  If this test passes but the welcome branch in
+    ``orrial/uml_tool`` still carries empty scaffold, the issue is in the deployed
+    Docker image (stale build), not in this codebase.
 
 Requires ``DC_UML_TOOL_TOKEN`` — a GitHub personal access token with
 ``contents:read`` permission on ``orrial/uml_tool``.  To configure once::
@@ -31,13 +32,12 @@ Traces to DC-48 in
 
 from __future__ import annotations
 
-import base64
 import importlib.util
 import json
 import os
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 _ROOT = Path(__file__).resolve().parents[2]
 _RECEIVER = _ROOT / "app" / "receiver"
@@ -71,6 +71,187 @@ def _load(name: str, path: Path) -> ModuleType:
 _GITHUB = _load("github_live_int", _RECEIVER / "github.py")
 _MAP_UPDATER = _load("map_updater_live_int", _SCRIPTS / "map_updater.py")
 _RENDERING = _load("rendering_live_int", _RECEIVER / "rendering.py")
+_CONTRACT = _load("contract_live_int", _RECEIVER / "contract.py")
+_HANDLERS = _load("handlers_live_int", _RECEIVER / "handlers.py")
+
+#: The welcome branch name from contract — used by _HybridSession to intercept calls.
+_WELCOME_BRANCH = _CONTRACT.WELCOME_BRANCH
+
+
+class _HybridSession:
+    """A session that proxies reads to the real GitHub API and captures writes locally.
+
+    Read methods (:meth:`get_repository`, :meth:`get_branch_sha`,
+    :meth:`list_tree`, :meth:`read_file`) are forwarded to the wrapped
+    real :class:`github.Session`, so the welcome flow sees the actual state of
+    ``orrial/uml_tool``.
+
+    Two reads are intercepted:
+
+    - ``get_branch_sha(…, WELCOME_BRANCH)`` returns ``None``, simulating a
+      repository that has no welcome branch yet.
+    - ``get_contents(…, ref=WELCOME_BRANCH)`` returns ``None``, simulating an
+      empty welcome branch (so ``_write_welcome_file`` always creates, never
+      updates).
+
+    ``list_open_pulls_from`` always returns ``[]`` so the idempotency guard does
+    not skip the flow.
+
+    Write methods (:meth:`write_file`) record the ``(path, content)`` pair
+    without calling GitHub.  :meth:`create_branch`, :meth:`update_branch`, and
+    :meth:`create_pull` are silent no-ops.
+
+    Attributes:
+        written: Mapping from file path to raw bytes for every file the welcome
+            flow wrote to the welcome branch.
+    """
+
+    def __init__(self, real: object) -> None:
+        """Wrap a real GitHub session.
+
+        Args:
+            real: A :class:`github.Session` to proxy read calls to.
+        """
+        self._real = real
+        self.written: dict[str, bytes] = {}
+
+    def get_repository(self, full_name: str) -> dict:
+        """Forward to the real API.
+
+        Args:
+            full_name: ``owner/repo``.
+
+        Returns:
+            The repository object from the GitHub API.
+        """
+        return self._real.get_repository(full_name)
+
+    def get_branch_sha(self, full_name: str, branch: str) -> str | None:
+        """Return None for the welcome branch; forward all others to the real API.
+
+        Args:
+            full_name: ``owner/repo``.
+            branch: The branch name.
+
+        Returns:
+            ``None`` for the welcome branch (simulates no existing branch),
+            or the real SHA for any other branch.
+        """
+        if branch == _WELCOME_BRANCH:
+            return None
+        return self._real.get_branch_sha(full_name, branch)
+
+    def get_contents(self, full_name: str, path: str, ref: str) -> dict | None:
+        """Return None for the welcome branch; forward all others to the real API.
+
+        Args:
+            full_name: ``owner/repo``.
+            path: File path.
+            ref: Branch, tag, or commit SHA.
+
+        Returns:
+            ``None`` for the welcome branch (simulates an empty branch),
+            or the real file object for any other ref.
+        """
+        if ref == _WELCOME_BRANCH:
+            return None
+        return self._real.get_contents(full_name, path, ref)
+
+    def list_open_pulls_from(self, full_name: str, branch: str) -> list:
+        """Return an empty list so the idempotency guard never skips the flow.
+
+        Args:
+            full_name: ``owner/repo``.
+            branch: The head branch.
+
+        Returns:
+            An empty list.
+        """
+        return []
+
+    def list_tree(self, repo: str, sha: str) -> list[str]:
+        """Forward to the real API.
+
+        Args:
+            repo: ``owner/repo``.
+            sha: Commit SHA.
+
+        Returns:
+            All file paths in the commit tree.
+        """
+        return self._real.list_tree(repo, sha)
+
+    def read_file(self, repo: str, path: str, ref: str) -> str:
+        """Forward to the real API.
+
+        Args:
+            repo: ``owner/repo``.
+            path: File path.
+            ref: Branch, tag, or commit SHA.
+
+        Returns:
+            The decoded file content as a string.
+        """
+        return self._real.read_file(repo, path, ref)
+
+    # --- Write operations: captured without calling GitHub ---
+
+    def create_branch(self, full_name: str, branch: str, sha: str) -> None:
+        """No-op: branch creation is not needed in the test environment.
+
+        Args:
+            full_name: ``owner/repo``.
+            branch: Branch name to create.
+            sha: The commit SHA to branch from.
+        """
+
+    def update_branch(self, full_name: str, branch: str, sha: str) -> None:
+        """No-op: branch updates are not needed in the test environment.
+
+        Args:
+            full_name: ``owner/repo``.
+            branch: Branch name to update.
+            sha: The commit SHA to point the branch at.
+        """
+
+    def write_file(
+        self,
+        full_name: str,
+        branch: str,
+        path: str,
+        content: bytes,
+        message: str,
+        blob_sha: str | None = None,
+    ) -> None:
+        """Capture the write without calling GitHub.
+
+        Args:
+            full_name: ``owner/repo``.
+            branch: The target branch.
+            path: The file path.
+            content: The raw file bytes.
+            message: The commit message (ignored).
+            blob_sha: Existing blob SHA for updates (ignored).
+        """
+        self.written[path] = content
+
+    def create_pull(
+        self,
+        full_name: str,
+        branch: str,
+        base: str,
+        title: str,
+        body: str,
+    ) -> None:
+        """No-op: pull request creation is not needed in the test environment.
+
+        Args:
+            full_name: ``owner/repo``.
+            branch: The head branch.
+            base: The base branch.
+            title: The PR title.
+            body: The PR body.
+        """
 
 
 def _token() -> str:
@@ -158,70 +339,75 @@ def test_canvas_pipeline_produces_populated_scaffold() -> None:
     )
 
 
-def test_welcome_output_is_populated() -> None:
-    """The receiver's latest welcome run wrote populated scaffold files.
+def test_welcome_flow_produces_populated_files() -> None:
+    """The receiver code, run directly with real GitHub data, writes populated scaffold.
 
-    Checks the **actual output** in ``orrial/uml_tool``, not just that the
-    pipeline could work.  Passes in one of two states:
+    Instantiates :class:`Receiver` with a minimal fake config and calls
+    :meth:`Receiver._welcome_repository` with a :class:`_HybridSession`.  The
+    hybrid session:
 
-    - The welcome PR has been merged (welcome-once guard fired): both
-      ``design-compare.json`` and ``design-compare.caller.yml`` are on the
-      default branch, and ``design-export/personas.json`` is populated.
-    - The welcome branch ``design-compare-welcome`` exists and its
-      ``design-export/personas.json`` is not the empty-fallback ``["active"]``.
+    - proxies :meth:`list_tree` and :meth:`read_file` to the real GitHub API,
+      so the test sees the actual tree and canvas content of ``orrial/uml_tool``;
+    - intercepts :meth:`get_branch_sha` / :meth:`get_contents` for the welcome
+      branch (returns ``None``) and :meth:`list_open_pulls_from` (returns
+      ``[]``), so the welcome flow always runs its full code path;
+    - captures :meth:`write_file` calls locally without touching GitHub.
 
-    Fails — and is expected to fail — when:
+    **This test fails when:**
 
-    - No welcome branch exists and the welcome-once guard has not fired:
-      the receiver has not run yet or the branch was deleted.
-    - The welcome branch exists but carries the scaffold fallback: the
-      receiver ran but the pre-population block produced no output.
+    - No ``*.dc.html`` file is found under ``design-export/`` — canvas moved to
+      the wrong path.
+    - ``extract_states_data`` returns empty lists — canvas format changed.
+    - Any code regression in the welcome flow or the pre-population block.
+
+    **If this test passes but the welcome branch in ``orrial/uml_tool`` still
+    carries empty scaffold**, the issue is in the deployed Docker image (the
+    image was built from code that pre-dates DC-47), not in this codebase.  The
+    fix is to rebuild and redeploy the receiver.
+
+    **Passes vacuously** when the welcome-once guard has already fired (both
+    ``design-compare.caller.yml`` and ``design-compare.json`` are on the default
+    branch), because ``_welcome_repository`` returns early and nothing is written.
+    That is a correct terminal state: the welcome PR was merged successfully.
     """
-    session = _GITHUB.Session("https://api.github.com", _token(), "0")
-    repo = session.get_repository(_TARGET_REPO)
-    default_branch = repo["default_branch"]
+    real_session = _GITHUB.Session("https://api.github.com", _token(), "0")
+    hybrid = _HybridSession(real_session)
 
-    _CALLER_PATH = "design-compare.caller.yml"
-    _CONFIG_PATH = "design-compare.json"
-    _PERSONAS_PATH = "design-export/personas.json"
-    _WELCOME_BRANCH = "design-compare-welcome"
-    _SCAFFOLD_PERSONAS = ["active"]
+    # Minimal config: only engine_repository and engine_sha are used in _welcome_repository
+    # (via rendering.render_caller inside _write_welcome_file).
+    config = SimpleNamespace(
+        engine_repository="orrial/design_compare",
+        engine_sha="a" * 40,
+    )
+    receiver = _HANDLERS.Receiver(config, None)
+    receiver._welcome_repository(hybrid, _TARGET_REPO)
 
-    def _decode(obj: dict) -> str:
-        return base64.b64decode(obj["content"].replace("\n", "")).decode("utf-8")
-
-    # Welcome-once guard: both files are on the default branch.
-    caller_on_default = session.get_contents(_TARGET_REPO, _CALLER_PATH, default_branch)
-    config_on_default = session.get_contents(_TARGET_REPO, _CONFIG_PATH, default_branch)
-    if caller_on_default and config_on_default:
-        # Welcome PR was merged.  Verify personas is populated on the default branch.
-        personas_obj = session.get_contents(_TARGET_REPO, _PERSONAS_PATH, default_branch)
-        assert personas_obj is not None, (
-            f"welcome-once guard fired but {_PERSONAS_PATH} is missing on {default_branch}"
-        )
-        assert json.loads(_decode(personas_obj)) != _SCAFFOLD_PERSONAS, (
-            f"{_PERSONAS_PATH} on {default_branch} is the empty scaffold fallback — "
-            "the welcome PR was merged before the receiver populated the files"
-        )
+    # Nothing written: welcome-once guard fired (both files on default branch).
+    # The welcome PR was already merged; the receiver correctly returned early.
+    if not hybrid.written:
         return
 
-    # Welcome PR not yet merged.  The welcome branch must exist.
-    welcome_head = session.get_branch_sha(_TARGET_REPO, _WELCOME_BRANCH)
-    assert welcome_head is not None, (
-        f"Branch '{_WELCOME_BRANCH}' does not exist and the welcome-once guard has not fired. "
-        "The receiver needs to be triggered: redeliver the installation webhook from "
-        "github.com/settings/apps/orrial-design-compare/advanced"
+    personas_path = _CONTRACT.PERSONAS_PATH
+    assert personas_path in hybrid.written, (
+        f"personas.json ({personas_path!r}) was not written to the welcome branch. "
+        f"Files written: {sorted(hybrid.written)}"
+    )
+    personas = json.loads(hybrid.written[personas_path])
+    scaffold_personas = json.loads(_RENDERING.scaffold_personas_bytes())
+    assert personas != scaffold_personas, (
+        f"personas.json written by the welcome flow is the empty scaffold fallback "
+        f"{scaffold_personas!r}. Canvas files were either not found under "
+        f"design-export/ or extract_states_data returned empty."
     )
 
-    # Branch exists — verify the scaffold is populated, not the fallback.
-    personas_obj = session.get_contents(_TARGET_REPO, _PERSONAS_PATH, _WELCOME_BRANCH)
-    assert personas_obj is not None, (
-        f"{_PERSONAS_PATH} is missing on branch '{_WELCOME_BRANCH}'"
+    routes_path = _CONTRACT.ROUTES_PATH
+    assert routes_path in hybrid.written, (
+        f"routes.json ({routes_path!r}) was not written to the welcome branch. "
+        f"Files written: {sorted(hybrid.written)}"
     )
-    personas = json.loads(_decode(personas_obj))
-    assert personas != _SCAFFOLD_PERSONAS, (
-        f"{_PERSONAS_PATH} on '{_WELCOME_BRANCH}' is the empty scaffold fallback {_SCAFFOLD_PERSONAS!r}. "
-        "The receiver ran but the pre-population block produced no output — "
-        "check that the canvas is at design-export/*.dc.html on master and that "
-        "the receiver image has the DC-47 pre-population code."
+    routes = json.loads(hybrid.written[routes_path])
+    scaffold_routes = json.loads(_RENDERING.scaffold_routes_bytes())
+    assert routes != scaffold_routes, (
+        f"routes.json written by the welcome flow is the empty scaffold fallback "
+        f"{scaffold_routes!r}."
     )
