@@ -157,19 +157,10 @@ jobs:
           sudo useradd -m dcapp
           sudo chown -R dcapp:dcapp "$GITHUB_WORKSPACE/project"
           sudo chmod 700 "$RUNNER_TEMP/design-compare"
-          # Allow dcapp to traverse the workspace root so uv can resolve absolute
-          # paths inside project/ (DC-67: without +x, the kernel returns EACCES on
-          # any absolute path through $GITHUB_WORKSPACE, even for non-existent files).
-          sudo chmod o+x "$GITHUB_WORKSPACE"
-
-      - name: Debug workspace permissions
-        run: |
-          echo "=== parent dir perms ==="
-          ls -ld /home/runner /home/runner/work /home/runner/work/uml_tool "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/project"
-          echo "=== dcapp access to project/ ==="
-          sudo -u dcapp ls "$GITHUB_WORKSPACE/project/" 2>&1 | head -5
-          echo "=== dcapp id ==="
-          sudo -u dcapp id
+          # Allow dcapp to traverse the runner home and workspace so uv resolves
+          # absolute paths inside project/ (DC-67). /home/runner is drwxr-x--- so
+          # others cannot traverse it at all; o+x adds only execute, not read.
+          sudo chmod o+x /home/runner "$GITHUB_WORKSPACE"
 
       - name: Run the engine
         id: engine
