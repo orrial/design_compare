@@ -118,11 +118,14 @@ class Receiver:
             session: The delivery's authenticated session.
             full_name: The repository as ``owner/repo``.
         """
+        import traceback
+
+        print(f"[welcome] start repo={full_name}")
         default_branch = session.get_repository(full_name)["default_branch"]
         head = session.get_branch_sha(full_name, default_branch)
+        print(f"[welcome] default_branch={default_branch} head={head}")
         if head is None:
-            # An empty repository has no commit to branch from; there
-            # is nothing to welcome yet (logged by the caller's edge).
+            print(f"[welcome] skip repo={full_name} reason=empty_repository")
             return
 
         # Welcome-once: both files already on the default branch means
@@ -130,19 +133,27 @@ class Receiver:
         # compared, so a later pin bump is never clobbered.
         caller_on_default = session.get_contents(full_name, contract.CALLER_PATH, default_branch) is not None
         skeleton_on_default = session.get_contents(full_name, contract.CONFIG_FILENAME, default_branch) is not None
+        print(f"[welcome] welcome_once_check caller_on_default={caller_on_default} skeleton_on_default={skeleton_on_default}")
         if caller_on_default and skeleton_on_default:
+            print(f"[welcome] skip repo={full_name} reason=welcome_once_guard_fired")
             return
 
         # An open pull request from the welcome branch: redelivery of a
         # flow already in progress — change nothing.
-        if session.list_open_pulls_from(full_name, contract.WELCOME_BRANCH):
+        open_pulls = session.list_open_pulls_from(full_name, contract.WELCOME_BRANCH)
+        print(f"[welcome] open_welcome_pulls={len(open_pulls)}")
+        if open_pulls:
+            print(f"[welcome] skip repo={full_name} reason=open_pr_exists")
             return
 
         # Create or heal the welcome branch at the current default
         # HEAD; healing also fixes the closed-unmerged case.
-        if session.get_branch_sha(full_name, contract.WELCOME_BRANCH) is None:
+        welcome_head = session.get_branch_sha(full_name, contract.WELCOME_BRANCH)
+        if welcome_head is None:
+            print(f"[welcome] creating branch={contract.WELCOME_BRANCH} at head={head}")
             session.create_branch(full_name, contract.WELCOME_BRANCH, head)
         else:
+            print(f"[welcome] healing branch={contract.WELCOME_BRANCH} old={welcome_head} new={head}")
             session.update_branch(full_name, contract.WELCOME_BRANCH, head)
 
         # Attempt to populate scaffolds from canvas files on the default branch.
@@ -151,12 +162,12 @@ class Receiver:
         map_bytes = rendering.scaffold_map_bytes()
         routes_bytes = rendering.scaffold_routes_bytes()
         personas_bytes = rendering.scaffold_personas_bytes()
+        populated = False
         try:
             paths = session.list_tree(full_name, head)
-            canvas_paths = [
-                p for p in paths
-                if p.endswith(".dc.html") and p.startswith("design-export/")
-            ]
+            all_dc = [p for p in paths if p.endswith(".dc.html")]
+            canvas_paths = [p for p in all_dc if p.startswith("design-export/")]
+            print(f"[welcome] tree_size={len(paths)} all_dc_html={all_dc} canvas_paths={canvas_paths}")
             if canvas_paths:
                 titles: list[str] = []
                 demos: list[str] = []
@@ -164,6 +175,7 @@ class Receiver:
                 for canvas_path in canvas_paths:
                     content = session.read_file(full_name, canvas_path, head)
                     t, d, s = extract_states_data(content)
+                    print(f"[welcome] extracted path={canvas_path} titles={len(t)} demos={len(d)} screens={len(s)}")
                     titles.extend(t)
                     demos.extend(d)
                     screens.extend(s)
@@ -177,18 +189,24 @@ class Receiver:
                 # extract_states_data already prefixes each slug with "/";
                 # populated_routes_bytes adds its own "/" — strip first to prevent "//slug".
                 screens_clean = [sc.lstrip("/") for sc in screens]
+                print(f"[welcome] deduped titles={titles} demos={demos} screens={screens_clean}")
                 map_bytes = rendering.populated_map_bytes(titles)
                 personas_bytes = rendering.populated_personas_bytes(demos)
                 routes_bytes = rendering.populated_routes_bytes(screens_clean)
+                populated = True
+            else:
+                print(f"[welcome] no_canvas_found using_scaffold_fallback=True")
         except Exception:
-            pass
+            print(f"[welcome] prepop_exception repo={full_name}\n{traceback.format_exc()}")
 
+        print(f"[welcome] writing files populated={populated}")
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.CALLER_PATH, rendering.render_caller(self.config.engine_repository, self.config.engine_sha).encode("utf-8"))
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.CONFIG_FILENAME, rendering.skeleton_bytes())
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.MAP_PATH, map_bytes)
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.ROUTES_PATH, routes_bytes)
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.PERSONAS_PATH, personas_bytes)
         self._write_welcome_file(session, full_name, contract.WELCOME_BRANCH, contract.SETUP_WORKFLOW_PATH, rendering.setup_workflow_bytes())
+        print(f"[welcome] files_written repo={full_name}")
 
         try:
             session.create_pull(
@@ -198,6 +216,7 @@ class Receiver:
                 contract.WELCOME_TITLE,
                 contract.WELCOME_BODY,
             )
+            print(f"[welcome] pr_created repo={full_name}")
         except github.ApiError as error:
             if error.status != 422:
                 raise
@@ -206,6 +225,7 @@ class Receiver:
             # between branches". Only the first is success; the second
             # would loop redeliveries silently, so it re-raises.
             if session.list_open_pulls_from(full_name, contract.WELCOME_BRANCH):
+                print(f"[welcome] pr_already_exists repo={full_name}")
                 return
             raise
 
