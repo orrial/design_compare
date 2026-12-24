@@ -633,7 +633,10 @@ def snapshot_verdict_inputs(cfg: config.Config, *, parent: Path | None = None) -
             target = snap / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
-        shutil.copytree(cfg.design_export, snap / cfg.design_export_path)
+        # dirs_exist_ok=True handles the case where map_path, route_manifest_path, or
+        # persona_list_path are inside design_export_path: the loop above creates the
+        # directory as a parent before copytree runs (DC-67).
+        shutil.copytree(cfg.design_export, snap / cfg.design_export_path, dirs_exist_ok=True)
         # Measurement inputs: the judge's config load validates the font
         # folder and every login storage state under the config's root.
         shutil.copytree(cfg.font_source_dir, snap / cfg.font_source)
