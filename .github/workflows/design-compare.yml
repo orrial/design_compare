@@ -162,6 +162,21 @@ jobs:
           # any absolute path through $GITHUB_WORKSPACE, even for non-existent files).
           sudo chmod o+x "$GITHUB_WORKSPACE"
 
+      - name: Debug workspace permissions
+        run: |
+          echo "=== $GITHUB_WORKSPACE perms ==="
+          ls -ld "$GITHUB_WORKSPACE"
+          echo "=== $GITHUB_WORKSPACE/project/ perms ==="
+          ls -ld "$GITHUB_WORKSPACE/project"
+          echo "=== uv.toml in project? ==="
+          ls -la "$GITHUB_WORKSPACE/project/uv.toml" 2>&1 || echo "file not present"
+          echo "=== dcapp access to project/ ==="
+          sudo -u dcapp ls "$GITHUB_WORKSPACE/project/" 2>&1 | head -5
+          echo "=== dcapp realpath test ==="
+          sudo -u dcapp realpath "$GITHUB_WORKSPACE/project/" 2>&1 || echo "realpath failed"
+          echo "=== dcapp open uv.toml test ==="
+          sudo -u dcapp test -r "$GITHUB_WORKSPACE/project/uv.toml" && echo "readable" || echo "not readable/not found"
+
       - name: Run the engine
         id: engine
         working-directory: project/${{ inputs.project_path }}
