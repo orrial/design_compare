@@ -157,6 +157,10 @@ jobs:
           sudo useradd -m dcapp
           sudo chown -R dcapp:dcapp "$GITHUB_WORKSPACE/project"
           sudo chmod 700 "$RUNNER_TEMP/design-compare"
+          # Allow dcapp to traverse the workspace root so uv can resolve absolute
+          # paths inside project/ (DC-67: without +x, the kernel returns EACCES on
+          # any absolute path through $GITHUB_WORKSPACE, even for non-existent files).
+          sudo chmod o+x "$GITHUB_WORKSPACE"
 
       - name: Run the engine
         id: engine
