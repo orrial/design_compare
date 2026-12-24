@@ -195,7 +195,7 @@ class Receiver:
                 routes_bytes = rendering.populated_routes_bytes(screens_clean)
                 populated = True
             else:
-                print(f"[welcome] no_canvas_found using_scaffold_fallback=True")
+                print("[welcome] no_canvas_found using_scaffold_fallback=True")
         except Exception:
             print(f"[welcome] prepop_exception repo={full_name}\n{traceback.format_exc()}")
 
