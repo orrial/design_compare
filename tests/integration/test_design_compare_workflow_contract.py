@@ -64,7 +64,7 @@ _GROUP = "design-compare-pr-${{ inputs.pull_request_number }}"
 _RECORD_PATH = "${{ runner.temp }}/design-compare/correlation.json"
 _HEREDOC_OPEN = "python3 - <<'PY'\n"
 _HEREDOC_CLOSE = "\nPY\n"
-#: The fourteen steps by position, each with every key it may have: any other key could switch a protection off.
+#: The fifteen steps by position, each with every key it may have: any other key could switch a protection off.
 _STEP_KEYS = (
     ("record", ["env", "if", "name", "run"]),
     ("upload", ["if", "name", "uses", "with"]),
@@ -77,6 +77,7 @@ _STEP_KEYS = (
     ("uv", ["name", "uses", "with"]),
     ("app user", ["name", "run"]),
     ("engine", ["env", "id", "name", "run", "working-directory"]),
+    ("test-results upload", ["if", "name", "uses", "with"]),
     ("report upload", ["if", "name", "uses", "with"]),
     ("comment upload", ["if", "name", "uses", "with"]),
     ("fidelity upload", ["if", "name", "uses", "with"]),
@@ -139,6 +140,10 @@ _APP_USER_COMMAND = (
     "sudo useradd -m dcapp\n"
     'sudo chown -R dcapp:dcapp "$GITHUB_WORKSPACE/project"\n'
     'sudo chmod 700 "$RUNNER_TEMP/design-compare"\n'
+    "# Allow dcapp to traverse the runner home and workspace so uv resolves\n"
+    "# absolute paths inside project/ (DC-67). /home/runner is drwxr-x--- so\n"
+    "# others cannot traverse it at all; o+x adds only execute, not read.\n"
+    'sudo chmod o+x /home/runner "$GITHUB_WORKSPACE"\n'
 )
 _CHECK_APP_USER_COMMAND = (
     "sudo useradd -m dcapp\n"
@@ -302,15 +307,15 @@ def check_reusable(workflow: dict) -> list[str]:
         if "${{" in step.get("run", ""):
             problems.append("no expression may be expanded inside a run block; pass it through env")
     if len(steps) != len(_STEP_KEYS):
-        return [*problems, f"the job must have exactly fourteen steps, found {len(steps)}"]
+        return [*problems, f"the job must have exactly fifteen steps, found {len(steps)}"]
     return [*problems, *_step_problems(steps)]
 
 
 def _step_problems(steps: list[dict]) -> list[str]:
-    """List the broken rules of the fourteen steps, which are pinned by position.
+    """List the broken rules of the fifteen steps, which are pinned by position.
 
     Args:
-        steps: The job's fourteen steps.
+        steps: The job's fifteen steps.
 
     Returns:
         One message per broken rule.
@@ -318,7 +323,7 @@ def _step_problems(steps: list[dict]) -> list[str]:
     problems: list[str] = []
     for (label, keys), step in zip(_STEP_KEYS, steps, strict=True):
         _expect(problems, f"{label} step keys", sorted(step), keys)
-    record, upload, engine_checkout, project_checkout, python, node, npm_ci, browser, uv, app_user, engine, *results = steps
+    record, upload, engine_checkout, project_checkout, python, node, npm_ci, browser, uv, app_user, engine, test_results_upload, *results = steps
 
     # The correlation record is written and uploaded before anything is downloaded.
     _expect(problems, "record step condition", record.get("if"), "always()")
@@ -376,6 +381,15 @@ def _step_problems(steps: list[dict]) -> list[str]:
     _expect(problems, "engine step env", engine.get("env"), _ENGINE_ENV)
     # The uploads read this id: without it a missing file would pass a green run.
     _expect(problems, "engine step id", engine.get("id"), "engine")
+
+    # Debug upload: test-results on engine failure only, not on cancel.
+    _expect(
+        problems,
+        "test-results upload condition",
+        test_results_upload.get("if"),
+        "${{ !cancelled() && steps.engine.outcome == 'failure' }}",
+    )
+    _expect(problems, "test-results upload action", test_results_upload.get("uses"), upload.get("uses"))
 
     # One named file per artifact: the pull request's app can write into the report folder.
     for (label, artifact, file), step in zip(_HAND_OVER, results, strict=True):
@@ -825,14 +839,14 @@ _REUSABLE_MUTATIONS: list[Mutation] = [
     ("checkouts-swapped", "engine checkout settings", lambda w: _move(_job(w)["steps"], 3, 2)),
     ("python-other-action", "python action", lambda w: _step(w, 4).update(uses=_OTHER_ACTION)),
     ("python-moved", "python settings", lambda w: _step(w, 4)["with"].update({"python-version": "3.13"})),
-    ("step-removed", "exactly fourteen steps", lambda w: _job(w)["steps"].pop()),
-    ("step-added", "exactly fourteen steps", lambda w: _job(w)["steps"].append({"run": "echo done"})),
+    ("step-removed", "exactly fifteen steps", lambda w: _job(w)["steps"].pop()),
+    ("step-added", "exactly fifteen steps", lambda w: _job(w)["steps"].append({"run": "echo done"})),
     ("engine-id-removed", "engine step keys", lambda w: _step(w, 10).pop("id")),
     ("engine-id-renamed", "engine step id", lambda w: _step(w, 10).update(id="run")),
     ("upload-before-engine", "engine step keys", lambda w: _move(_job(w)["steps"], 11, 10)),
     (
         "uv-step-removed",
-        "exactly fourteen steps",
+        "exactly fifteen steps",
         lambda w: _job(w)["steps"].pop(8),
     ),
     ("uv-not-pinned", _NOT_PINNED, lambda w: _step(w, 8).update(uses="astral-sh/setup-uv@v10")),
@@ -844,7 +858,7 @@ _REUSABLE_MUTATIONS: list[Mutation] = [
     ),
     (
         "app-user-step-removed",
-        "exactly fourteen steps",
+        "exactly fifteen steps",
         lambda w: _job(w)["steps"].pop(9),
     ),
     (
@@ -865,63 +879,63 @@ _REUSABLE_MUTATIONS: list[Mutation] = [
     (
         "report-artifact-renamed",
         "report upload settings",
-        lambda w: _step(w, 11)["with"].update(name="report"),
+        lambda w: _step(w, 12)["with"].update(name="report"),
     ),
     (
         "comment-artifact-renamed",
         "comment upload settings",
-        lambda w: _step(w, 12)["with"].update(name="comment"),
+        lambda w: _step(w, 13)["with"].update(name="comment"),
     ),
     (
         "fidelity-artifact-renamed",
         "fidelity upload settings",
-        lambda w: _step(w, 13)["with"].update(name="fidelity"),
+        lambda w: _step(w, 14)["with"].update(name="fidelity"),
     ),
-    ("report-whole-folder", "report upload settings", lambda w: _step(w, 11)["with"].update(path=_OUT_DIR)),
+    ("report-whole-folder", "report upload settings", lambda w: _step(w, 12)["with"].update(path=_OUT_DIR)),
     (
         "comment-wildcard",
         "comment upload settings",
-        lambda w: _step(w, 12)["with"].update(path=f"{_OUT_DIR}/*.md"),
+        lambda w: _step(w, 13)["with"].update(path=f"{_OUT_DIR}/*.md"),
     ),
     (
         "retention-lengthened",
         "report upload settings",
-        lambda w: _step(w, 11)["with"].update({"retention-days": 90}),
+        lambda w: _step(w, 12)["with"].update({"retention-days": 90}),
     ),
     (
         "retention-dropped",
         "comment upload settings",
-        lambda w: _step(w, 12)["with"].pop("retention-days"),
+        lambda w: _step(w, 13)["with"].pop("retention-days"),
     ),
     (
         "result-no-overwrite",
         "fidelity upload settings",
-        lambda w: _step(w, 13)["with"].pop("overwrite"),
+        lambda w: _step(w, 14)["with"].pop("overwrite"),
     ),
     (
         "missing-result-ignored",
         "report upload settings",
-        lambda w: _step(w, 11)["with"].update({"if-no-files-found": "ignore"}),
+        lambda w: _step(w, 12)["with"].update({"if-no-files-found": "ignore"}),
     ),
     (
         "missing-result-always-error",
         "comment upload settings",
-        lambda w: _step(w, 12)["with"].update({"if-no-files-found": "error"}),
+        lambda w: _step(w, 13)["with"].update({"if-no-files-found": "error"}),
     ),
     (
         "hidden-files-included",
         "fidelity upload settings",
-        lambda w: _step(w, 13)["with"].update({"include-hidden-files": True}),
+        lambda w: _step(w, 14)["with"].update({"include-hidden-files": True}),
     ),
-    ("result-upload-on-cancel", "report upload condition", lambda w: _step(w, 11).update({"if": "always()"})),
-    ("result-upload-condition-dropped", "comment upload step keys", lambda w: _step(w, 12).pop("if")),
+    ("result-upload-on-cancel", "report upload condition", lambda w: _step(w, 12).update({"if": "always()"})),
+    ("result-upload-condition-dropped", "comment upload step keys", lambda w: _step(w, 13).pop("if")),
     (
         "result-upload-tolerated",
         "fidelity upload step keys",
-        lambda w: _step(w, 13).update({"continue-on-error": True}),
+        lambda w: _step(w, 14).update({"continue-on-error": True}),
     ),
-    ("result-upload-other-action", "report upload action", lambda w: _step(w, 11).update(uses=_OTHER_ACTION)),
-    ("result-upload-on-tag", _NOT_PINNED, lambda w: _step(w, 12).update(uses="actions/upload-artifact@v7")),
+    ("result-upload-other-action", "report upload action", lambda w: _step(w, 12).update(uses=_OTHER_ACTION)),
+    ("result-upload-on-tag", _NOT_PINNED, lambda w: _step(w, 13).update(uses="actions/upload-artifact@v7")),
     ("engine-other-script", "engine command", lambda w: _step(w, 10).update(run="python project/run.py")),
     (
         "outputs-inside-project",
