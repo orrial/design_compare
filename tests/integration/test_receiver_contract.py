@@ -434,19 +434,19 @@ def _mutations() -> list[tuple[str, Callable[[], list[str]]]]:
         return check_hand_over_names(workflow, CONTRACT, M6B.RUN.report)
 
     # Upload positions count every step before them; DC-25's uv step sits at
-    # position 8 and DC-34's "Prepare the app's user" step (the workflow
-    # contract pins it) at position 9.
+    # position 8, DC-34's "Prepare the app's user" step at position 9, and
+    # the debug test-results upload at position 11, so results start at 12.
     def report_artifact_renamed() -> list[str]:
         """Rename the report artifact, leaving the comment text behind."""
-        return _rewired(11, name="design-report")
+        return _rewired(12, name="design-report")
 
     def comment_artifact_renamed() -> list[str]:
         """Rename the artifact the receiver downloads."""
-        return _rewired(12, name="design-comment")
+        return _rewired(13, name="design-comment")
 
     def results_from_another_folder() -> list[str]:
         """Upload the data file from a folder the engine does not write."""
-        return _rewired(13, path="${{ runner.temp }}/elsewhere/fidelity.json")
+        return _rewired(14, path="${{ runner.temp }}/elsewhere/fidelity.json")
 
     def receiver_reads_another_file() -> list[str]:
         """Rename the file the receiver reads, against the real workflow."""
