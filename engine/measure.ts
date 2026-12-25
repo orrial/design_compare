@@ -1268,22 +1268,6 @@ export async function measureScreen(
       await assertFontsLoaded(designPage, screen.fonts_required);
       // A font arriving can move text, so the layout is held still again before it is measured.
       await settleLayout(designPage);
-      // DC-67 diagnostic: log actual rendered DOM structure
-      const _domDiag = await designPage.evaluate(() => {
-        const bodyDiv = document.querySelector('body > div');
-        if (!bodyDiv) return 'body > div: NOT FOUND';
-        const lines = [`body > div: id=${bodyDiv.id} tag=${bodyDiv.tagName} children=${bodyDiv.childElementCount}`];
-        for (let i = 0; i < bodyDiv.childElementCount; i++) {
-          const c1 = bodyDiv.children[i] as HTMLElement;
-          lines.push(`  [${i}] ${c1.tagName} id="${c1.id}" children=${c1.childElementCount} style="${c1.style.cssText.slice(0,80)}"`);
-          for (let j = 0; j < c1.childElementCount; j++) {
-            const c2 = c1.children[j] as HTMLElement;
-            lines.push(`    [${i}.${j}] ${c2.tagName} id="${c2.id}" children=${c2.childElementCount} style="${c2.style.cssText.slice(0,80)}"`);
-          }
-        }
-        return lines.join('\n');
-      });
-      console.log('[DC-67 DOM]\n' + _domDiag);
       // The same rule as the app side: the picture is taken settled, before
       // the measurements, so it shows exactly what the numbers describe.
       const designPicture = captureName(plan.browser, screen, "design");
