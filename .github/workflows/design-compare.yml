@@ -178,7 +178,7 @@ jobs:
           DC_APP_USER: dcapp
         run: python "$GITHUB_WORKSPACE/design-compare-engine/engine/run.py" --measure-dir "$RUNNER_TEMP/design-compare/measure" --out-dir "$RUNNER_TEMP/design-compare/report"
 
-      - name: Upload Playwright test-results (debug DC-67)
+      - name: Upload Playwright test-results
         if: ${{ !cancelled() && steps.engine.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
