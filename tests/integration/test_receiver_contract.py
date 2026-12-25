@@ -282,9 +282,14 @@ def check_hand_over_names(workflow: dict, receiver: Any, report: Any) -> list[st
     # The results are read from the folder the engine is told to write.
     command = next(str(step["run"]) for step in steps if "run.py" in str(step.get("run", "")))
     out_dir = command.split('--out-dir "')[1].split('"')[0].replace("$RUNNER_TEMP", "${{ runner.temp }}")
-    elsewhere = [
-        name for name, (folder, _) in uploads.items() if name != receiver.CORRELATION_ARTIFACT and folder != out_dir
-    ]
+    # Only result uploads (unconditional, not debug/correlation) must come from out_dir.
+    _result_cond = "${{ !cancelled() }}"
+    result_uploads = {
+        step["with"]["name"]: tuple(step["with"]["path"].rsplit("/", 1))
+        for step in steps
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@") and step.get("if") == _result_cond
+    }
+    elsewhere = [name for name, (folder, _) in result_uploads.items() if folder != out_dir]
     if elsewhere:
         problems.append(f"results must be uploaded from the engine's out-dir: {elsewhere}")
     return problems
