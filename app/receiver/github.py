@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from typing import Any
@@ -26,6 +27,35 @@ _API_VERSION = "2022-11-28"
 
 #: The workflows directory every rule is about.
 _WORKFLOWS_DIR = ".github/workflows/"
+
+
+class _StripAuthOnCrossOriginRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects but strip the Authorization header when the redirect
+    crosses to a different host.
+
+    GitHub's artifact zip endpoint returns a 303 to signed Azure Blob Storage.
+    Azure rejects requests that carry both a SAS token (in the redirect URL)
+    and an Authorization header.  Standard urllib forwards all headers on
+    redirect; this handler drops Authorization whenever the hostname changes.
+    """
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        """Strip Authorization when the redirect goes to a different host."""
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None:
+            orig = urllib.parse.urlparse(req.full_url).netloc
+            dest = urllib.parse.urlparse(newurl).netloc
+            if orig != dest:
+                new_req.del_header("Authorization")
+        return new_req
 
 
 class ApiError(Exception):
@@ -243,10 +273,10 @@ class Session:
         """GET a raw document, following cross-domain redirects without auth.
 
         GitHub's artifact zip endpoint returns a 303 redirect to signed
-        blob storage (Azure).  Blob storage authenticates via the SAS token
-        already embedded in the redirect URL, and it rejects any request that
-        also carries an ``Authorization`` header.  We therefore follow the
-        redirect in a second, header-free request.
+        blob storage (Azure).  Blob storage rejects requests that carry both
+        a SAS token (in the URL) and an ``Authorization`` header.
+        :class:`_StripAuthOnCrossOriginRedirect` follows the redirect while
+        dropping the header whenever the hostname changes.
 
         Args:
             path: The API path.
@@ -255,16 +285,9 @@ class Session:
             The response bytes.
 
         Raises:
-            ApiError: On a non-2xx status from either the GitHub leg or the
-                blob-storage leg.
+            ApiError: On a non-2xx response.
         """
-        # Build an opener that does NOT follow redirects automatically.
-        no_redirect_opener = urllib.request.build_opener()
-        no_redirect_opener.handlers = [
-            h
-            for h in no_redirect_opener.handlers
-            if not isinstance(h, urllib.request.HTTPRedirectHandler)
-        ]
+        opener = urllib.request.build_opener(_StripAuthOnCrossOriginRedirect())
         request = urllib.request.Request(
             self.api_base + path,
             method="GET",
@@ -275,20 +298,7 @@ class Session:
             },
         )
         try:
-            with no_redirect_opener.open(request, timeout=30) as response:
-                status = response.status
-                if status in (301, 302, 303, 307, 308):
-                    location = response.getheader("Location")
-                    if not location:
-                        raise ApiError(status, "redirect with no Location", path)
-                    # Follow without any GitHub auth headers — the redirect URL
-                    # is already signed (SAS token).
-                    with urllib.request.urlopen(location, timeout=30) as blob:
-                        if blob.status not in range(200, 300):
-                            raise ApiError(blob.status, "blob download failed", location)
-                        return blob.read()
-                if status not in range(200, 300):
-                    raise ApiError(status, "unexpected status", path)
+            with opener.open(request, timeout=30) as response:
                 return response.read()
         except urllib.error.HTTPError as error:
             message = error.read().decode("utf-8", "replace")
