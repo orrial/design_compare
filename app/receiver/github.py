@@ -377,8 +377,11 @@ class Session:
     def read_file(self, repo: str, path: str, ref: str) -> str:
         """Return a file's content as a UTF-8 string.
 
-        Calls ``GET /repos/{repo}/contents/{path}?ref={ref}`` and
-        base64-decodes the ``content`` field.
+        Calls ``GET /repos/{repo}/contents/{path}?ref={ref}``.  For files
+        up to ~1 MB GitHub includes the base64 ``content`` inline; for
+        larger files it omits ``content`` and sets ``sha`` instead.  In
+        that case the method falls back to the Git Blobs endpoint, which
+        always returns the full content up to 100 MB.
 
         Args:
             repo: The repository as ``owner/repo``.
@@ -392,7 +395,11 @@ class Session:
             ApiError: On a non-2xx response.
         """
         data = self.get_json(f"/repos/{repo}/contents/{path}?ref={ref}")
-        return base64.b64decode(data["content"]).decode("utf-8")
+        if data.get("content"):
+            return base64.b64decode(data["content"]).decode("utf-8")
+        # Large file: GitHub omits content and provides sha instead.
+        blob = self.get_json(f"/repos/{repo}/git/blobs/{data['sha']}")
+        return base64.b64decode(blob["content"]).decode("utf-8")
 
     def get_pull(self, full_name: str, number: int) -> dict | None:
         """GET one pull request.
