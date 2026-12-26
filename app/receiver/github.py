@@ -240,16 +240,63 @@ class Session:
         return data
 
     def get_bytes(self, path: str) -> bytes:
-        """GET a raw document, following redirects.
+        """GET a raw document, following cross-domain redirects without auth.
+
+        GitHub's artifact zip endpoint returns a 303 redirect to signed
+        blob storage (Azure).  Blob storage authenticates via the SAS token
+        already embedded in the redirect URL, and it rejects any request that
+        also carries an ``Authorization`` header.  We therefore follow the
+        redirect in a second, header-free request.
 
         Args:
             path: The API path.
 
         Returns:
             The response bytes.
+
+        Raises:
+            ApiError: On a non-2xx status from either the GitHub leg or the
+                blob-storage leg.
         """
-        _, data = self._request("GET", path, raw=True)
-        return data
+        # Build an opener that does NOT follow redirects automatically.
+        no_redirect_opener = urllib.request.build_opener()
+        no_redirect_opener.handlers = [
+            h
+            for h in no_redirect_opener.handlers
+            if not isinstance(h, urllib.request.HTTPRedirectHandler)
+        ]
+        request = urllib.request.Request(
+            self.api_base + path,
+            method="GET",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {self.token}",
+                "X-GitHub-Api-Version": _API_VERSION,
+            },
+        )
+        try:
+            with no_redirect_opener.open(request, timeout=30) as response:
+                status = response.status
+                if status in (301, 302, 303, 307, 308):
+                    location = response.getheader("Location")
+                    if not location:
+                        raise ApiError(status, "redirect with no Location", path)
+                    # Follow without any GitHub auth headers — the redirect URL
+                    # is already signed (SAS token).
+                    with urllib.request.urlopen(location, timeout=30) as blob:
+                        if blob.status not in range(200, 300):
+                            raise ApiError(blob.status, "blob download failed", location)
+                        return blob.read()
+                if status not in range(200, 300):
+                    raise ApiError(status, "unexpected status", path)
+                return response.read()
+        except urllib.error.HTTPError as error:
+            message = error.read().decode("utf-8", "replace")
+            try:
+                parsed: Any = json.loads(message)
+            except ValueError:
+                parsed = {"message": message}
+            raise ApiError(error.code, str(parsed.get("message", message)), path) from None
 
     def get_repository(self, full_name: str) -> dict:
         """GET a repository's metadata.
@@ -330,8 +377,11 @@ class Session:
     def read_file(self, repo: str, path: str, ref: str) -> str:
         """Return a file's content as a UTF-8 string.
 
-        Calls ``GET /repos/{repo}/contents/{path}?ref={ref}`` and
-        base64-decodes the ``content`` field.
+        Calls ``GET /repos/{repo}/contents/{path}?ref={ref}``.  For files
+        up to ~1 MB GitHub includes the base64 ``content`` inline; for
+        larger files it omits ``content`` and sets ``sha`` instead.  In
+        that case the method falls back to the Git Blobs endpoint, which
+        always returns the full content up to 100 MB.
 
         Args:
             repo: The repository as ``owner/repo``.
@@ -345,7 +395,11 @@ class Session:
             ApiError: On a non-2xx response.
         """
         data = self.get_json(f"/repos/{repo}/contents/{path}?ref={ref}")
-        return base64.b64decode(data["content"]).decode("utf-8")
+        if data.get("content"):
+            return base64.b64decode(data["content"]).decode("utf-8")
+        # Large file: GitHub omits content and provides sha instead.
+        blob = self.get_json(f"/repos/{repo}/git/blobs/{data['sha']}")
+        return base64.b64decode(blob["content"]).decode("utf-8")
 
     def get_pull(self, full_name: str, number: int) -> dict | None:
         """GET one pull request.
