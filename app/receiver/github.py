@@ -54,7 +54,8 @@ class _StripAuthOnCrossOriginRedirect(urllib.request.HTTPRedirectHandler):
             orig = urllib.parse.urlparse(req.full_url).netloc
             dest = urllib.parse.urlparse(newurl).netloc
             if orig != dest:
-                new_req.del_header("Authorization")
+                new_req.headers.pop("Authorization", None)
+                new_req.unredirected_hdrs.pop("Authorization", None)
         return new_req
 
 
