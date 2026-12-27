@@ -32,9 +32,11 @@ _RECEIVER = _ROOT / "app" / "receiver"
 _FIXTURES = _ROOT / "tests" / "fixtures" / "webhooks"
 
 sys.path.insert(0, str(_RECEIVER))
+sys.path.insert(0, str(_ROOT / "tests"))
 
 import contract  # noqa: E402 - the receiver's own layout
 import settings as config_module  # noqa: E402
+import bundle_generator as BUNDLES  # noqa: E402 - tests/ is on the path
 
 from cryptography.hazmat.primitives.serialization import Encoding  # noqa: E402
 from cryptography.hazmat.primitives.serialization import NoEncryption  # noqa: E402
@@ -216,7 +218,7 @@ class FakeGitHub:
         # Contents.
         if method == "GET" and rest[:1] == ["contents"]:
             ref = query.get("ref", [self.repositories[repo]["default_branch"]])[0]
-            blob = self.contents.get((repo, ref, "/".join(rest[1:])))
+            blob = self.contents.get((repo, ref, urllib.parse.unquote("/".join(rest[1:]))))
             if blob is None:
                 return 404, {"message": "Not Found"}
             encoded = base64.b64encode(blob).decode("ascii")
@@ -804,73 +806,147 @@ def test_the_default_branch_is_never_written_by_the_welcome_flow(world) -> None:
     assert written_branches <= {contract.WELCOME_BRANCH}
 
 
-def test_welcome_populates_scaffold_from_canvas_data(world) -> None:
-    """A tree with a .dc.html canvas file produces populated scaffold files (AC1, AC4).
+def _export(*titles: str, states: str | None = None) -> bytes:
+    """Build a bundled export whose gallery labels differ from its page titles.
 
-    When the target repo carries a canvas bundle in design-export/, the welcome
-    PR writes map.json with real screen entries, personas.json with real demo
-    names, and routes.json with real slugs — all derived from the STATES block.
-    Every route must carry exactly one leading slash (double-slash guard, AC4).
+    Args:
+        *titles: The page titles, in page order.
+        states: The text of a hand-added ``const STATES =`` block, if any.
+
+    Returns:
+        The export's bytes.
     """
-    _CANVAS_HTML = (
-        'const STATES = {"Home": {"s": {"demo": "admin", "screen": "home"}},'
-        ' "Login": {"s": {"demo": "user"}}}'
-    )
-    canvas_bytes = _CANVAS_HTML.encode("utf-8")
-    head = "c" * 40
-    world.github.trees[(_REPOSITORY, head)] = ["design-export/canvas.dc.html"]
-    world.github.contents[(_REPOSITORY, head, "design-export/canvas.dc.html")] = canvas_bytes
+    pages = [BUNDLES.PageSpec(title=title, label=f"Label {n}", screen="s") for n, title in enumerate(titles)]
+    html = BUNDLES.build_bundle(pages=pages)
+    if states is not None:
+        block = f'<script type="text/x-dc">const STATES = {states};</script>\n</body>'
+        html = html.replace("</body>\n</html>", f"{block}\n</html>")
+    return html.encode("utf-8")
 
+
+def _welcome_with(world, files: dict[str, bytes]) -> tuple[list[str], list[str], list[str]]:
+    """Run the welcome flow over a default branch holding the given files.
+
+    Args:
+        world: The test world.
+        files: Path to bytes, as committed on the default branch.
+
+    Returns:
+        The written map titles, personas and routes.
+    """
+    head = "c" * 40
+    world.github.trees[(_REPOSITORY, head)] = sorted(files)
+    for path, blob in files.items():
+        world.github.contents[(_REPOSITORY, head, path)] = blob
     status, _ = world.deliver("installation", _fixture("installation.created.json"))
     assert status == 200
     assert world.github.open_pull_for(_REPOSITORY, contract.WELCOME_BRANCH) is not None
 
-    map_data = json.loads(world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.MAP_PATH)])
-    assert map_data["screens"], "map.json must have at least one screen entry"
+    def written(path: str) -> Any:
+        """Parse one file the flow wrote to the welcome branch."""
+        return json.loads(world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, path)])
 
-    personas = json.loads(world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.PERSONAS_PATH)])
-    assert personas != ["active"], "personas.json must reflect canvas demos, not the fallback"
+    titles = [screen["title"] for screen in written(contract.MAP_PATH)["screens"]]
+    return titles, written(contract.PERSONAS_PATH), written(contract.ROUTES_PATH)
 
-    routes = json.loads(world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.ROUTES_PATH)])
-    assert routes != [], "routes.json must list at least one slug"
-    assert all(r.startswith("/") and not r.startswith("//") for r in routes), (
-        "each route must carry exactly one leading slash"
-    )
+
+def _assert_starter_files(world) -> None:
+    """Assert the three design-export files equal the committed templates.
+
+    Args:
+        world: The test world, after a welcome delivery.
+    """
+    templates = _ROOT / "app" / "templates" / "design-export"
+    for path, name in (
+        (contract.MAP_PATH, "map.json"),
+        (contract.ROUTES_PATH, "routes.json"),
+        (contract.PERSONAS_PATH, "personas.json"),
+    ):
+        assert world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, path)] == (templates / name).read_bytes()
+
+
+def test_welcome_prefills_page_titles_and_never_states_keys(world) -> None:
+    """Map titles are the pages' titles; a STATES block only feeds personas and routes (DC-49 R1, R3)."""
+    states = '{"Other": {"s": {"demo": "admin", "screen": "home"}}, "Else": {"s": {"demo": "user"}}}'
+    export = _export("App \u00b7 Home", "App \u00b7 Login", states=states)
+
+    result = _welcome_with(world, {"design-export/App/App.dc.html": export})
+
+    assert result == (["App \u00b7 Home", "App \u00b7 Login"], ["admin", "user"], ["/home"])
+
+
+def test_welcome_on_a_fresh_export_writes_starter_personas_and_routes(world) -> None:
+    """Without a STATES block: every title, the persona "active" and no route (DC-49 R3)."""
+    result = _welcome_with(world, {"design-export/App/App.dc.html": _export("App \u00b7 Home")})
+
+    assert result == (["App \u00b7 Home"], ["active"], [])
+
+
+def test_welcome_reads_names_with_spaces_and_accents(world) -> None:
+    """A canvas folder and file named with spaces and accents are read (DC-49 R2)."""
+    path = "design-export/Caf\u00e9 app/Caf\u00e9 export.html"
+
+    titles, _, _ = _welcome_with(world, {path: _export("Home")})
+
+    assert titles == ["Home"]
+
+
+def test_welcome_reads_only_canvas_folder_bundles(world) -> None:
+    """Files beside or below the canvas folders add nothing (DC-49 R2)."""
+    files = {
+        "design-export/stray.dc.html": _export("Stray"),
+        "design-export/App/old/deep.dc.html": _export("Deep"),
+        "design-export/App/App.dc.html": _export("Home"),
+    }
+
+    titles, _, _ = _welcome_with(world, files)
+
+    assert titles == ["Home"]
 
 
 def test_welcome_deduplicates_demos_and_screens_across_canvas_files(world) -> None:
-    """Two canvas files sharing a demo or screen produce no duplicates in the scaffolds.
+    """Two canvases sharing a persona or route produce no duplicate."""
+    states_a = '{"A": {"s": {"demo": "admin", "screen": "home"}}}'
+    states_b = '{"B": {"s": {"demo": "admin", "screen": "home"}}}'
+    files = {
+        "design-export/A/A.dc.html": _export("One", states=states_a),
+        "design-export/B/B.dc.html": _export("Two", states=states_b),
+    }
 
-    ``extract_states_data`` deduplicates within a single file, but the per-file
-    lists are merged with ``extend()``, which can re-introduce duplicates when
-    two canvases share the same demo name or screen slug. The integration code
-    must deduplicate the aggregated lists before passing them to the populated
-    rendering functions.
-    """
-    _CANVAS_A = (
-        'const STATES = {"Home": {"s": {"demo": "admin", "screen": "home"}},'
-        ' "About": {"s": {"demo": "admin", "screen": "about"}}}'
-    )
-    _CANVAS_B = (
-        'const STATES = {"Login": {"s": {"demo": "admin", "screen": "login"}}}'
-    )
+    assert _welcome_with(world, files) == (["One", "Two"], ["admin"], ["/home"])
+
+
+def test_welcome_writes_one_route_for_both_spellings(world) -> None:
+    """A screen written with and without a slash is one route (DC-49 R3)."""
+    states = '{"A": {"s": {"screen": "home"}}, "B": {"s": {"screen": "/home"}}}'
+
+    _, _, routes = _welcome_with(world, {"design-export/App/App.dc.html": _export("One", states=states)})
+
+    assert routes == ["/home"]
+
+
+@pytest.mark.parametrize(
+    ("extra", "readable"),
+    [
+        pytest.param("design-export/B/B.dc.html", False, id="one-canvas-is-not-an-export"),
+        # A valid second export: only the one-file-per-folder rule can refuse it.
+        pytest.param("design-export/A/preview.html", True, id="one-canvas-has-two-html-files"),
+    ],
+)
+def test_welcome_writes_starter_files_when_a_canvas_cannot_be_read(world, capsys, extra: str, readable: bool) -> None:
+    """One unreadable canvas means starter files, never a short list (DC-49 R4)."""
     head = "c" * 40
-    world.github.trees[(_REPOSITORY, head)] = [
-        "design-export/canvas_a.dc.html",
-        "design-export/canvas_b.dc.html",
-    ]
-    world.github.contents[(_REPOSITORY, head, "design-export/canvas_a.dc.html")] = _CANVAS_A.encode("utf-8")
-    world.github.contents[(_REPOSITORY, head, "design-export/canvas_b.dc.html")] = _CANVAS_B.encode("utf-8")
+    files = {"design-export/A/A.dc.html": _export("One"), extra: _export("Two") if readable else b"<html></html>"}
+    world.github.trees[(_REPOSITORY, head)] = sorted(files)
+    for path, blob in files.items():
+        world.github.contents[(_REPOSITORY, head, path)] = blob
 
     status, _ = world.deliver("installation", _fixture("installation.created.json"))
+
     assert status == 200
-
-    personas = json.loads(world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.PERSONAS_PATH)])
-    assert personas == list(dict.fromkeys(personas)), "personas.json must contain no duplicates"
-    assert personas.count("admin") == 1, "demo 'admin' shared by both canvases must appear exactly once"
-
-    routes = json.loads(world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.ROUTES_PATH)])
-    assert routes == list(dict.fromkeys(routes)), "routes.json must contain no duplicates"
+    assert world.github.open_pull_for(_REPOSITORY, contract.WELCOME_BRANCH) is not None
+    _assert_starter_files(world)
+    assert "[welcome] prepop_exception" in capsys.readouterr().out
 
 
 def test_welcome_falls_back_to_empty_scaffolds_when_tree_raises(world) -> None:
@@ -902,22 +978,18 @@ def test_welcome_falls_back_to_empty_scaffolds_when_tree_truncated(world) -> Non
     the scaffold would be populated — causing the template-bytes assertion below
     to fail. This makes the test actually sensitive to the truncation detection.
     """
-    templates = _ROOT / "app" / "templates" / "design-export"
     head = "c" * 40
-    _CANVAS_HTML = (
-        'const STATES = {"Home": {"s": {"demo": "admin", "screen": "home"}}}'
-    )
-    # Register the tree AND the canvas content: if list_tree did not raise on
-    # truncation the handler would read the file, produce a populated scaffold,
-    # and the template-bytes assertion below would fail — a true signal.
-    world.github.trees[(_REPOSITORY, head)] = ["design-export/canvas.dc.html"]
-    world.github.contents[(_REPOSITORY, head, "design-export/canvas.dc.html")] = _CANVAS_HTML.encode("utf-8")
+    path = "design-export/App/App.dc.html"
+    # Register the tree AND the export: without truncation detection the map
+    # would be filled and the starter-file assertion would fail.
+    world.github.trees[(_REPOSITORY, head)] = [path]
+    world.github.contents[(_REPOSITORY, head, path)] = _export("Home")
     world.github.truncated_shas.add((_REPOSITORY, head))
 
     status, _ = world.deliver("installation", _fixture("installation.created.json"))
     assert status == 200
     assert world.github.open_pull_for(_REPOSITORY, contract.WELCOME_BRANCH) is not None
-    assert world.github.contents[(_REPOSITORY, contract.WELCOME_BRANCH, contract.MAP_PATH)] == (templates / "map.json").read_bytes()
+    _assert_starter_files(world)
 
 
 # -- Flow: dispatch (R-H2) ---------------------------------------------------

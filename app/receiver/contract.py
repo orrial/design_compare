@@ -89,7 +89,7 @@ COMMENT_BODY_LIMIT = 65536
 CONFIG_FILENAME = "design-compare.json"
 
 #: Paths of the three design-export scaffold files the welcome PR creates.
-#: Values must equal ``design_export_path/field`` from the config skeleton
+#: Values must equal the config skeleton's repository-relative paths
 #: (kept in sync by contract test, not copied).
 MAP_PATH = "design-export/map.json"
 ROUTES_PATH = "design-export/routes.json"

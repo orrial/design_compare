@@ -178,6 +178,18 @@ def test_read_file_decodes_base64_content_with_embedded_newlines() -> None:
     assert result == raw
 
 
+def test_read_file_percent_encodes_the_path() -> None:
+    """A folder or file name with spaces or accents reaches GitHub encoded (DC-49 R2)."""
+    response = {"content": base64.b64encode(b"x").decode("ascii"), "sha": "d" * 40}
+    session = _session()
+    with patch("urllib.request.urlopen", return_value=_ok_response(response)) as urlopen:
+        session.read_file("owner/repo", "design-export/My App/caf\u00e9 #1.html", "main")
+    assert urlopen.call_args[0][0].full_url == (
+        "https://api.github.example/repos/owner/repo/contents/"
+        "design-export/My%20App/caf%C3%A9%20%231.html?ref=main"
+    )
+
+
 # ---------------------------------------------------------------------------
 # TC-04: read_file raises ApiError on a non-2xx response
 # ---------------------------------------------------------------------------

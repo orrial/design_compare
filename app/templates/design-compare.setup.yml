@@ -18,47 +18,67 @@ jobs:
       - name: Scan canvases and update map.json
         run: |
           python3 - << 'PYEOF'
-          import json, re
+          import base64, json, re, sys, zlib
+          from html import unescape
           from pathlib import Path
 
-          config = json.loads(Path("design-compare.json").read_text())
+          # A screen is named as design-compare names it: by the <title> of its
+          # page, never by a gallery label.
+          def page_titles(bundle):
+              """Return the export's page titles, in page order."""
+
+              def section(name):
+                  """Decode one outer section of the export."""
+                  tag = f'<script type="__bundler/{name}">'
+                  start = bundle.find(tag)
+                  end = bundle.find("</script>", start + len(tag))
+                  if start < 0 or end < 0:
+                      raise ValueError(f"not a bundled design export: no {name} section")
+                  return json.loads(bundle[start + len(tag) : end])
+
+              manifest = section("manifest")
+              order = section("page_order")
+              if order != list(manifest):
+                  raise ValueError("the export's page_order does not list each page once, in manifest order")
+              if len(order) > 1000:
+                  raise ValueError(f"the export lists {len(order)} pages; at most 1000 are read")
+
+              titles = []
+              for key in order:
+                  entry = manifest[key]
+                  data = base64.b64decode(entry["data"])
+                  if entry["compressed"]:
+                      data = zlib.decompressobj(wbits=31).decompress(data, 65536)
+                  head = data[:65536].decode("utf-8", "replace").split('<script type="__bundler/')[0]
+                  match = re.search(r"<title>([^<]*)</title>", head)
+                  if match is None:
+                      raise ValueError(f"page {len(titles) + 1} has no <title>")
+                  title = unescape(match.group(1))
+                  if len(title) > 200:
+                      raise ValueError(f"page {len(titles) + 1}: the title is longer than 200 characters")
+                  titles.append(title)
+              return titles
+
+          config = json.loads(Path("design-compare.json").read_text(encoding="utf-8"))
           export_dir = Path(config["design_export_path"])
-          map_path = export_dir / config["map_path"]
+          # Both paths are repository-relative, as design-compare reads them.
+          map_path = Path(config["map_path"])
 
-          map_data = json.loads(map_path.read_text())
+          map_data = json.loads(map_path.read_text(encoding="utf-8"))
           existing = {s["title"] for s in map_data.get("screens", [])}
-
-          def titles_from_xdc(html):
-              m = re.search(r'const STATES\s*=\s*(\{)', html)
-              if not m:
-                  return []
-              start, depth = m.start(1), 0
-              for i, ch in enumerate(html[start:]):
-                  if ch == '{': depth += 1
-                  elif ch == '}':
-                      depth -= 1
-                      if depth == 0:
-                          try: return list(json.loads(html[start:start+i+1]).keys())
-                          except: return []
-              return []
-
-          def titles_from_bundler(html):
-              m = re.search(r'type="__bundler/template">(.+?)</script>', html, re.DOTALL)
-              if not m: return []
-              try: tmpl = json.loads(m.group(1))
-              except: return []
-              return re.findall(r'<iframe[^>]+title="([^"]+)"', tmpl)
 
           added = []
           for canvas_dir in sorted(export_dir.iterdir()):
               if not canvas_dir.is_dir():
                   continue
-              html_files = sorted(canvas_dir.glob("*.dc.html")) or sorted(canvas_dir.glob("*.html"))
-              if not html_files:
-                  continue
-              for html_file in html_files:
-                  html = html_file.read_text()
-                  titles = titles_from_xdc(html) or titles_from_bundler(html)
+              bundles = sorted(canvas_dir.glob("*.html"))
+              if len(bundles) > 1:
+                  sys.exit(f"{canvas_dir}: {len(bundles)} .html files; design-compare needs exactly one per canvas folder")
+              for bundle in bundles:
+                  try:
+                      titles = page_titles(bundle.read_text(encoding="utf-8"))
+                  except Exception as error:
+                      sys.exit(f"{bundle}: cannot read the screen names: {error!r}")
                   for title in titles:
                       if title not in existing:
                           map_data["screens"].append(
@@ -68,7 +88,7 @@ jobs:
                           added.append(title)
 
           if added:
-              map_path.write_text(json.dumps(map_data, indent=2) + "\n")
+              map_path.write_text(json.dumps(map_data, indent=2) + "\n", encoding="utf-8")
               print(f"Added {len(added)} screen(s): {added}")
           else:
               print("No new screens found.")
@@ -78,7 +98,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          MAP_PATH=$(python3 -c "import json; c=json.load(open('design-compare.json')); print(c['design_export_path']+'/'+c['map_path'])")
+          MAP_PATH=$(python3 -c "import json; c=json.load(open('design-compare.json')); print(c['map_path'])")
           if ! git diff --quiet "$MAP_PATH"; then
             git add "$MAP_PATH"
             git commit -m "chore: update design-compare map from canvas files [skip ci]"

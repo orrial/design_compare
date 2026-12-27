@@ -3800,3 +3800,65 @@ never change a verdict, summary roll-up), the report and comment builders' tests
 the map contract (Usage rows, Plans block, `never_compared` equal to the table, broken copies) and hand mutation checks recorded
 in the step notes.
 
+
+## DC-49 — the welcome pre-fill reads what design-compare reads
+
+**Product view.** A customer who installs the app gets a welcome pull request that already lists the screens of
+their design. If that list differs from what design-compare itself reads, their first comparison is refused, so the
+pre-fill must use the same screen names the engine uses.
+
+**The one rule for a screen name.** It is the text of each page's `<title>`, HTML entities decoded once, in the
+export's page order. It is never a gallery label (the `<iframe title>` of the outer template) and never a key of a
+`const STATES` block: Claude Design writes no such block, the one we had seen was added by hand.
+
+**Two copies of one small reader.**
+
+| Place | Runs where |
+|---|---|
+| `page_titles` in `app/scripts/map_updater.py` (used by the receiver) | our Cloud Run service |
+| the same function inline in `app/templates/design-compare.setup.yml` | the customer's GitHub Actions |
+
+*Why not call `engine/ingest.py`* in the receiver: the app is public, so the export is untrusted input in a service
+all customers share. Ingest unpacks every embedded resource without a size limit and has checks whose cost grows
+with the square of the input; a small hostile file could exhaust the instance. The reader unpacks only the first
+64 KiB of each page (on the real export every `</title>` sits within 124 bytes), reads at most 1,000 pages and
+never touches the resources. It refuses a page list that does not name each page once (ingest's own rule, so a
+repeated entry cannot multiply the work) and a title over 200 characters (the engine's map limit). *Why a copy in the workflow:* it runs in the customer's repository, and fetching the
+engine would tie the map update to an engine pin that can be older than the template.
+
+*What keeps the copies honest:* tests hold both to `engine/ingest.py` on generated exports, including random
+titles. The reader is not strict: it may read names from an export the engine rejects for another reason. The
+comparison run then reports that reason.
+
+**Which files are read.** `design-export/<canvas>/<name>.html`, exactly one per canvas folder, as
+`engine/config.py` enumerates canvases. A file directly in `design-export/`, or deeper, is not part of the design.
+Folder and file names may hold spaces or non-ASCII letters, so the GitHub session percent-encodes paths.
+
+**Personas and routes without a `STATES` block** (owner, 2026-12-27): the starter values. `personas.json` is
+`["active"]`, `routes.json` is `[]`, every map entry has `marked: false` and `route: "REPLACE-ME"`. The export
+holds no routes, and a guessed route would have to be found and corrected. A hand-added `STATES` block still feeds
+these two files with its text values; a block that is not valid JSON counts as absent.
+
+**Failure behaviour.** If any canvas cannot be read, the receiver logs the cause and opens the welcome pull
+request with the empty starter files. The workflow fails its job, names the file and leaves the map unchanged; a
+silently shorter list would hide the problem.
+
+**Config paths are repository-relative.** The engine resolves `map_path`, `route_manifest_path` and
+`persona_list_path` against the project root, not against `design_export_path`. The starter
+`design-compare.json` therefore says `design-export/map.json` and so on, and the workflow uses `map_path` as it
+stands. The bare file names shipped before made every new install's first run fail.
+
+**Tests use exports built in this repository** (`tests/bundle_generator.py`). The live test against
+`orrial/uml_tool` and its CI job are removed: a change in another repository must not break this build.
+
+**What a new install still has to do before its first run passes** (not closed here):
+
+- give every map entry a `route` listed in `routes.json` and an `origin` (and a `persona` when seeded) — the
+  engine refuses the map until then (DC-48);
+- add a `fonts/` folder and `login-states/active.json`, which the welcome pull request neither writes nor mentions.
+
+**Not repaired:** repositories that already merged the welcome pull request keep their config and their copy of
+the workflow.
+
+Requirements: `.requirements/20261227T150056Z_prefill_real_export/REQUIREMENTS.md` · Steps:
+`.system_design/steps/dc49_*.md`

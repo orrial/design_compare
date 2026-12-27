@@ -70,6 +70,8 @@ CI_TEST_FILES = (
     "tests/unit/test_engine_tokens.py",
     "tests/integration/test_engine_judge_contract.py",
     "tests/integration/test_fidelity_json_contract.py",
+    "tests/unit/test_receiver_github.py",
+    "tests/unit/test_map_updater.py",
     "tests/unit/test_receiver_signature.py",
     "tests/unit/test_receiver_routing.py",
     "tests/unit/test_receiver_marker.py",
@@ -540,8 +542,7 @@ UNIT_JOB, LINT_JOB, ENGINE_JOB, REPORT_JOB = (
     "report-browser-check",
 )
 DRY_JOB, CHECK_JOB = "design-compare-dry-run", "design-compare-dry-run-check"
-PREPOP_JOB = "welcome-prepop-integration"
-ALL_JOBS = {UNIT_JOB, LINT_JOB, ENGINE_JOB, REPORT_JOB, DRY_JOB, CHECK_JOB, PREPOP_JOB}
+ALL_JOBS = {UNIT_JOB, LINT_JOB, ENGINE_JOB, REPORT_JOB, DRY_JOB, CHECK_JOB}
 LONGEST_JOB_MINUTES = 15
 READ_ONLY = {"contents": "read"}
 RUFF_PIN = "ruff==0.17.0"

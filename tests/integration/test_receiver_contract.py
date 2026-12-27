@@ -12,15 +12,24 @@ R7/R8 in ``.requirements/20261129T220531Z_m7b_receiver/REQUIREMENTS.md``.
 
 from __future__ import annotations
 
+import ast
 import copy
+import html
 import importlib.util
+import json
+import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
 from types import SimpleNamespace
 from typing import Any, Callable
 
+import pytest
 import yaml
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 _ROOT = Path(__file__).resolve().parents[2]
 _RECEIVER = _ROOT / "app" / "receiver"
@@ -504,21 +513,239 @@ def test_each_contract_rule_fails_when_it_is_broken() -> None:
 
 
 def test_scaffold_paths_match_config_template() -> None:
-    """The contract path constants equal design_export_path/field from the config template.
+    """The contract path constants equal the config template's repository-relative paths.
 
     The welcome PR writes five files; the last three land where the engine
     will look for them based on the values in design-compare.json.  If the
     contract constants ever drift from the template defaults the engine and
     the welcome PR will disagree on where the files are.
     """
-    import json as _json
-    config = _json.loads(_SKELETON.read_bytes())
-    export = config["design_export_path"]
-    assert CONTRACT.MAP_PATH == f"{export}/{config['map_path']}"
-    assert CONTRACT.ROUTES_PATH == f"{export}/{config['route_manifest_path']}"
-    assert CONTRACT.PERSONAS_PATH == f"{export}/{config['persona_list_path']}"
+    config = json.loads(_SKELETON.read_bytes())
+    assert CONTRACT.MAP_PATH == config["map_path"]
+    assert CONTRACT.ROUTES_PATH == config["route_manifest_path"]
+    assert CONTRACT.PERSONAS_PATH == config["persona_list_path"]
 
 
 def test_setup_workflow_path_constant() -> None:
     """SETUP_WORKFLOW_PATH names the correct location inside a target repo."""
     assert CONTRACT.SETUP_WORKFLOW_PATH == ".github/workflows/design-compare-setup.yml"
+
+
+# -- The welcome pull request's files against the engine (DC-49) ---------------
+
+INGEST = _load("engine_ingest_suite_target", _ROOT / "engine" / "ingest.py")
+JUDGE = _load("engine_judge_receiver_suite_target", _ROOT / "engine" / "judge.py")
+MAP_UPDATER = _load("map_updater_suite_target", _ROOT / "app" / "scripts" / "map_updater.py")
+BUNDLES = _load("bundle_generator_receiver_suite", _ROOT / "tests" / "bundle_generator.py")
+
+_TITLES = ["Sample Console \u00b7 Overview", "Sample Console \u00b7 Usage & quota"]
+
+
+def _export(titles: list[str], states: str | None = None) -> str:
+    """Build a bundled export whose gallery labels differ from its page titles.
+
+    Args:
+        titles: The page titles as a reader sees them.
+        states: The text of a hand-added ``const STATES =`` block, if any.
+
+    Returns:
+        The export as HTML.
+    """
+    pages = [
+        BUNDLES.PageSpec(title=html.escape(title, quote=False), label=f"Label {n}", screen="s")
+        for n, title in enumerate(titles)
+    ]
+    bundle = BUNDLES.build_bundle(pages=pages)
+    if states is not None:
+        block = f'<script type="text/x-dc">const STATES = {states};</script>\n</body>'
+        bundle = bundle.replace("</body>\n</html>", f"{block}\n</html>")
+    return bundle
+
+
+def _welcome_project(root: Path, titles: list[str], export: str) -> Path:
+    """Lay out a repository as it is once the welcome pull request is completed.
+
+    The welcome pull request's own files, plus what its owner adds before a
+    first run: the export, the two config values, fonts and a login state.
+
+    Args:
+        root: The repository root.
+        titles: The titles the receiver pre-fills.
+        export: The canvas bundle.
+
+    Returns:
+        The map file.
+    """
+    config = json.loads(RENDERING.skeleton_bytes())
+    config.update(app_start_command="npm start", app_origin="http://127.0.0.1:3000")
+    files = {
+        CONTRACT.CONFIG_FILENAME: json.dumps(config),
+        CONTRACT.MAP_PATH: RENDERING.populated_map_bytes(titles).decode("utf-8"),
+        CONTRACT.ROUTES_PATH: RENDERING.populated_routes_bytes([]).decode("utf-8"),
+        CONTRACT.PERSONAS_PATH: RENDERING.populated_personas_bytes([]).decode("utf-8"),
+        "design-export/App/App.dc.html": export,
+        "login-states/active.json": "{}",
+    }
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    (root / "fonts").mkdir()
+    return root / CONTRACT.MAP_PATH
+
+
+def test_the_welcome_files_load_and_the_map_has_no_title_problem(tmp_path: Path) -> None:
+    """The engine loads the welcome files; only route and origin are left to fill in (R1, R6)."""
+    export = _export(_TITLES)
+    map_file = _welcome_project(tmp_path, MAP_UPDATER.extract_states_data(export)[0], export)
+
+    config = ENGINE_CONFIG.load_config(tmp_path / CONTRACT.CONFIG_FILENAME)
+    pages = INGEST.ingest(export).pages
+    problems = JUDGE.check_map_contract(
+        json.loads(config.map_file.read_text(encoding="utf-8")),
+        frozenset(page.title for page in pages),
+        {page.title: page.normalized_markup for page in pages},
+        frozenset(json.loads(config.route_manifest_file.read_text(encoding="utf-8"))),
+        frozenset(json.loads(config.persona_list_file.read_text(encoding="utf-8"))),
+        config.map_file,
+    )
+
+    assert config.map_file.resolve() == map_file.resolve()
+    assert problems == [
+        f"screen {number} ({title}): {problem}"
+        for number, title in enumerate(_TITLES, start=1)
+        for problem in (
+            "the route must be an app path: it starts with / and names no scheme or host",
+            "origin must be public or seeded",
+        )
+    ]
+
+
+# -- The shipped setup workflow (DC-49) ----------------------------------------
+
+
+def _setup_scripts() -> tuple[str, str]:
+    """Take the two Python programs out of the shipped setup workflow.
+
+    Returns:
+        The map update script, and the commit step's map path lookup.
+    """
+    workflow = yaml.safe_load(RENDERING.setup_workflow_bytes().decode("utf-8"))
+    update, commit = [step["run"] for step in workflow["jobs"]["update-map"]["steps"] if "run" in step]
+    script = update.split("<< 'PYEOF'\n", 1)[1].rsplit("PYEOF", 1)[0]
+    lookup = re.search(r'MAP_PATH=\$\(python3 -c "(.+)"\)', commit)
+    assert lookup is not None
+    return script, lookup.group(1)
+
+
+def _run_in(root: Path, program: str) -> subprocess.CompletedProcess:
+    """Run a Python program in a repository, as the runner's shell would.
+
+    Args:
+        root: The repository root.
+        program: The program text.
+
+    Returns:
+        The finished process with its captured text output.
+    """
+    return subprocess.run(
+        [sys.executable, "-c", program],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONUTF8": "1"},
+    )
+
+
+def _map_titles(map_file: Path) -> list[str]:
+    """Read the screen titles a map holds.
+
+    Args:
+        map_file: The map.
+
+    Returns:
+        The titles in map order.
+    """
+    return [screen["title"] for screen in json.loads(map_file.read_text(encoding="utf-8"))["screens"]]
+
+
+def test_shipped_workflow_adds_exactly_the_titles_ingest_reads(tmp_path: Path) -> None:
+    """The customer's map update names screens by page title and is idempotent (R7)."""
+    export = _export(_TITLES, states='{"Other": {"s": {}}}')
+    map_file = _welcome_project(tmp_path, [], export)
+    script, _ = _setup_scripts()
+    # Files beside and below the canvas folders are not part of the design.
+    for stray in ("design-export/stray.dc.html", "design-export/App/old/deep.dc.html"):
+        (tmp_path / stray).parent.mkdir(exist_ok=True)
+        (tmp_path / stray).write_text(_export(["Stray"]), encoding="utf-8")
+
+    first = _run_in(tmp_path, script)
+    after_first = map_file.read_bytes()
+    second = _run_in(tmp_path, script)
+
+    assert first.returncode == 0, first.stderr
+    assert _map_titles(map_file) == [page.title for page in INGEST.ingest(export).pages]
+    assert second.returncode == 0 and "No new screens found." in second.stdout
+    assert map_file.read_bytes() == after_first
+
+
+@pytest.mark.parametrize(
+    ("name", "readable", "named_in_message"),
+    [
+        pytest.param("design-export/B/B.dc.html", False, "B.dc.html", id="not-an-export"),
+        # A valid second export: only the one-file-per-folder rule can refuse it.
+        pytest.param("design-export/App/preview.html", True, "App: 2 .html files", id="two-html-files"),
+    ],
+)
+def test_shipped_workflow_stops_on_an_export_it_cannot_read(
+    tmp_path: Path, name: str, readable: bool, named_in_message: str
+) -> None:
+    """The job fails, names the file or folder and leaves the map as it was (R7)."""
+    map_file = _welcome_project(tmp_path, [], _export(_TITLES))
+    (tmp_path / name).parent.mkdir(exist_ok=True)
+    (tmp_path / name).write_text(_export(["Other"]) if readable else "<html></html>", encoding="utf-8")
+    before = map_file.read_bytes()
+
+    result = _run_in(tmp_path, _setup_scripts()[0])
+
+    assert result.returncode != 0
+    assert named_in_message in result.stderr
+    assert map_file.read_bytes() == before
+
+
+def test_shipped_workflow_commits_the_map_it_updates(tmp_path: Path) -> None:
+    """The commit step looks the map up at its repository-relative path (R7)."""
+    _welcome_project(tmp_path, [], _export(_TITLES))
+
+    result = _run_in(tmp_path, _setup_scripts()[1])
+
+    assert result.stdout.strip() == CONTRACT.MAP_PATH, result.stderr
+
+
+@settings(max_examples=25, deadline=None)
+@given(
+    titles=st.lists(
+        st.text(
+            alphabet=st.characters(exclude_categories=("C", "Zl", "Zp"), exclude_characters="<>{}"),
+            min_size=1,
+            max_size=40,
+        ),
+        min_size=1,
+        max_size=3,
+        unique=True,
+    )
+)
+def test_shipped_workflow_reads_titles_as_ingest_does_for_any_title(titles: list[str]) -> None:
+    """The copy of the reader in the workflow agrees with the engine (R1, R7)."""
+    tree = ast.parse(_setup_scripts()[0])
+    reader = [
+        node
+        for node in tree.body
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        or (isinstance(node, ast.FunctionDef) and node.name == "page_titles")
+    ]
+    namespace: dict[str, Any] = {}
+    exec(compile(ast.Module(body=reader, type_ignores=[]), "setup.yml", "exec"), namespace)
+    bundle = _export(titles)
+
+    assert namespace["page_titles"](bundle) == [page.title for page in INGEST.ingest(bundle).pages] == titles

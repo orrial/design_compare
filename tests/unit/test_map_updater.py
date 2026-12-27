@@ -1,21 +1,31 @@
-"""Unit tests for the design-export map updater (DC-47).
+"""Unit tests for the design-export pre-fill parser (DC-47, DC-49).
 
-Proves that map_updater.update() correctly extracts screen titles from
-canvas HTML bundles and upserts stub entries into map.json.
-Traces to DC-47 in
-``.requirements/20261222T170000Z_dc47_setup_action/REQUIREMENTS.md``.
+Proves that :mod:`map_updater` names screens the way the engine's ingest
+does, reads untrusted exports within fixed limits, and upserts stub entries
+into ``map.json``. Every export is built in this repository. Traces to
+``.requirements/20261227T150056Z_prefill_real_export/REQUIREMENTS.md``.
 """
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
+import subprocess
 import sys
+import tracemalloc
+import zlib
+from html import escape
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
 _ROOT = Path(__file__).resolve().parents[2]
-_SCRIPTS = _ROOT / "app" / "scripts"
+_SCRIPT = _ROOT / "app" / "scripts" / "map_updater.py"
+_SAMPLE = _ROOT / "engine" / "samples" / "export" / "sample-canvas" / "sample.html"
 
 
 def _load(name: str, path: Path) -> ModuleType:
@@ -36,32 +46,17 @@ def _load(name: str, path: Path) -> ModuleType:
     return module
 
 
-MAP_UPDATER = _load("map_updater_under_test", _SCRIPTS / "map_updater.py")
+MAP_UPDATER = _load("map_updater_under_test", _SCRIPT)
+INGEST = _load("ingest_for_map_updater_test", _ROOT / "engine" / "ingest.py")
+GENERATOR = _load("bundle_generator_for_map_updater_test", _ROOT / "tests" / "bundle_generator.py")
 
-# Canvas in the current text/x-dc format (STATES keys are screen names).
-_CANVAS_XDC = (
-    '<!DOCTYPE html><html><body>'
-    '<script type="text/x-dc">'
-    'const STATES = {"Screen One": {"s": {}}, "Screen Two": {"s": {}}};'
-    '</script></body></html>'
+# Page titles as the shell writes them (HTML escaped) and the shorter gallery
+# labels beside them: the two differ in every real export.
+_PAGES = (
+    ("Sample Console \u00b7 Overview", "Overview"),
+    ("Sample Console \u00b7 Usage &amp; quota", "Usage &amp; quota"),
 )
-
-# Canvas in the legacy __bundler/template format (iframe titles are screen names).
-_CANVAS_BUNDLER = (
-    '<!DOCTYPE html><html><head></head><body>'
-    '<script type="__bundler/template">'
-    '"<html><body>'
-    '<iframe title=\\"Screen One\\"></iframe>'
-    '<iframe title=\\"Screen Two\\"></iframe>'
-    '</body></html>"'
-    '</script></body></html>'
-)
-
-# Alias used by most tests — the current format.
-_CANVAS_HTML = _CANVAS_XDC
-
-# Canvas HTML with no recognised block.
-_CANVAS_NO_TEMPLATE = "<!DOCTYPE html><html><body></body></html>"
+_TITLES = ["Sample Console \u00b7 Overview", "Sample Console \u00b7 Usage & quota"]
 
 _EMPTY_MAP: dict = {
     "schema": 2,
@@ -71,330 +66,278 @@ _EMPTY_MAP: dict = {
 }
 
 
-def _write_canvas(export_dir: Path, canvas_name: str, html: str) -> None:
-    """Write a canvas HTML file under export_dir/canvas_name/canvas_name.html.
+def _export(states: str | None = None) -> str:
+    """Build a two-page export, optionally with a hand-added ``STATES`` block.
 
     Args:
-        export_dir: The design-export root directory.
-        canvas_name: The canvas subfolder name.
-        html: The HTML content to write.
+        states: The text after ``const STATES =``; no block when ``None``.
+
+    Returns:
+        The bundled export as HTML.
     """
-    canvas_dir = export_dir / canvas_name
-    canvas_dir.mkdir(parents=True, exist_ok=True)
-    (canvas_dir / f"{canvas_name}.html").write_text(html, encoding="utf-8")
+    pages = [GENERATOR.PageSpec(title=title, label=label, screen="s") for title, label in _PAGES]
+    html = GENERATOR.build_bundle(pages=pages)
+    if states is not None:
+        block = f'<script type="text/x-dc">const STATES = {states};</script>\n</body>'
+        html = html.replace("</body>\n</html>", f"{block}\n</html>")
+    return html
 
 
-def test_adds_titles_from_a_single_canvas(tmp_path: Path) -> None:
-    """Titles found in a single canvas are added as stub entries."""
-    _write_canvas(tmp_path, "my-canvas", _CANVAS_HTML)
-    map_path = tmp_path / "map.json"
-    map_path.write_text(json.dumps(_EMPTY_MAP), encoding="utf-8")
+def _raw_export(shells: list[bytes]) -> str:
+    """Build the smallest export holding the given gzipped page shells.
 
-    added = MAP_UPDATER.update(tmp_path, map_path)
+    Args:
+        shells: One gzip stream per page.
 
-    assert added == ["Screen One", "Screen Two"]
-    screens = json.loads(map_path.read_text())["screens"]
-    assert len(screens) == 2
-    assert screens[0] == {"title": "Screen One", "marked": False, "route": "REPLACE-ME"}
-    assert screens[1] == {"title": "Screen Two", "marked": False, "route": "REPLACE-ME"}
-
-
-def test_adds_titles_from_multiple_canvases(tmp_path: Path) -> None:
-    """Titles from several canvases are all added."""
-    canvas_b = (
-        '<!DOCTYPE html><html><body>'
-        '<script type="__bundler/template">'
-        '"<html><body><iframe title=\\"Screen Three\\"></iframe></body></html>"'
-        '</script></body></html>'
+    Returns:
+        An export with only the two sections the parser reads.
+    """
+    manifest = {
+        f"page-{number}": {"mime": "text/html", "compressed": True, "data": base64.b64encode(shell).decode("ascii")}
+        for number, shell in enumerate(shells)
+    }
+    return (
+        f'<script type="__bundler/manifest">{json.dumps(manifest)}</script>'
+        f'<script type="__bundler/page_order">{json.dumps(list(manifest))}</script>'
     )
-    _write_canvas(tmp_path, "canvas-a", _CANVAS_HTML)
-    _write_canvas(tmp_path, "canvas-b", canvas_b)
-    map_path = tmp_path / "map.json"
-    map_path.write_text(json.dumps(_EMPTY_MAP), encoding="utf-8")
-
-    added = MAP_UPDATER.update(tmp_path, map_path)
-
-    assert set(added) == {"Screen One", "Screen Two", "Screen Three"}
 
 
-def test_skips_titles_already_in_map(tmp_path: Path) -> None:
-    """Titles already present in map.json are not duplicated."""
-    existing_map = dict(_EMPTY_MAP)
-    existing_map["screens"] = [{"title": "Screen One", "marked": True, "route": "/one"}]
-    _write_canvas(tmp_path, "canvas", _CANVAS_HTML)
-    map_path = tmp_path / "map.json"
-    map_path.write_text(json.dumps(existing_map), encoding="utf-8")
+def _gzip(payload: bytes, padding_mib: int = 0) -> bytes:
+    """Gzip a payload followed by zero bytes, without holding them in memory.
 
-    added = MAP_UPDATER.update(tmp_path, map_path)
+    Args:
+        payload: The bytes at the start of the stream.
+        padding_mib: How many MiB of zeros follow.
 
-    assert added == ["Screen Two"]
-    screens = json.loads(map_path.read_text())["screens"]
-    assert len(screens) == 2
-    # Existing entry is unchanged.
-    assert screens[0] == {"title": "Screen One", "marked": True, "route": "/one"}
-
-
-def test_does_not_write_when_nothing_new(tmp_path: Path) -> None:
-    """map.json is not touched when all titles are already present."""
-    existing_map = dict(_EMPTY_MAP)
-    existing_map["screens"] = [
-        {"title": "Screen One", "marked": False, "route": "REPLACE-ME"},
-        {"title": "Screen Two", "marked": False, "route": "REPLACE-ME"},
-    ]
-    _write_canvas(tmp_path, "canvas", _CANVAS_HTML)
-    map_path = tmp_path / "map.json"
-    original_bytes = json.dumps(existing_map).encode()
-    map_path.write_bytes(original_bytes)
-
-    added = MAP_UPDATER.update(tmp_path, map_path)
-
-    assert added == []
-    assert map_path.read_bytes() == original_bytes
+    Returns:
+        The gzip stream.
+    """
+    packer = zlib.compressobj(wbits=31)
+    parts = [packer.compress(payload)]
+    chunk = bytes(1024 * 1024)
+    parts.extend(packer.compress(chunk) for _ in range(padding_mib))
+    parts.append(packer.flush())
+    return b"".join(parts)
 
 
-def test_existing_entries_are_not_modified(tmp_path: Path) -> None:
-    """update() never alters fields on entries that were already present."""
-    existing_map = dict(_EMPTY_MAP)
-    existing_map["screens"] = [
-        {"title": "Screen One", "marked": True, "route": "/real-route", "regions": []}
-    ]
-    _write_canvas(tmp_path, "canvas", _CANVAS_HTML)
-    map_path = tmp_path / "map.json"
-    map_path.write_text(json.dumps(existing_map), encoding="utf-8")
+def _project(tmp_path: Path, screens: list[dict] | None = None, export: str | None = None) -> tuple[Path, Path]:
+    """Lay out an export folder with one canvas and a map.
 
-    MAP_UPDATER.update(tmp_path, map_path)
+    Args:
+        tmp_path: The project root.
+        screens: Entries the map already holds.
+        export: The canvas bundle; the default two-page export when ``None``.
 
-    screens = json.loads(map_path.read_text())["screens"]
-    assert screens[0] == {"title": "Screen One", "marked": True, "route": "/real-route", "regions": []}
-
-
-def test_canvas_with_no_bundler_template_is_skipped(tmp_path: Path) -> None:
-    """A canvas file without any recognised block is ignored gracefully."""
-    _write_canvas(tmp_path, "canvas", _CANVAS_NO_TEMPLATE)
-    map_path = tmp_path / "map.json"
-    map_path.write_text(json.dumps(_EMPTY_MAP), encoding="utf-8")
-
-    added = MAP_UPDATER.update(tmp_path, map_path)
-
-    assert added == []
+    Returns:
+        The export folder and the map file.
+    """
+    export_dir = tmp_path / "design-export"
+    (export_dir / "Canvas").mkdir(parents=True)
+    (export_dir / "Canvas" / "Canvas.dc.html").write_text(export or _export(), encoding="utf-8")
+    map_path = export_dir / "map.json"
+    map_path.write_text(json.dumps({**_EMPTY_MAP, "screens": screens or []}), encoding="utf-8")
+    return export_dir, map_path
 
 
-def test_xdc_format_extracts_states_keys(tmp_path: Path) -> None:
-    """Titles are extracted from STATES keys in the text/x-dc format."""
-    _write_canvas(tmp_path, "canvas", _CANVAS_XDC)
-    map_path = tmp_path / "map.json"
-    map_path.write_text(json.dumps(_EMPTY_MAP), encoding="utf-8")
-
-    added = MAP_UPDATER.update(tmp_path, map_path)
-
-    assert added == ["Screen One", "Screen Two"]
+# -- page_titles: the one rule for a screen name (R1) -------------------------
 
 
-def test_bundler_template_format_still_works(tmp_path: Path) -> None:
-    """Legacy __bundler/template iframe-title extraction is still supported."""
-    _write_canvas(tmp_path, "canvas", _CANVAS_BUNDLER)
-    map_path = tmp_path / "map.json"
-    map_path.write_text(json.dumps(_EMPTY_MAP), encoding="utf-8")
-
-    added = MAP_UPDATER.update(tmp_path, map_path)
-
-    assert added == ["Screen One", "Screen Two"]
+def test_page_titles_reads_page_titles_not_gallery_labels() -> None:
+    """Each name is the page's <title>, entities decoded, in page order."""
+    assert MAP_UPDATER.page_titles(_export()) == _TITLES
 
 
-def test_dc_html_extension_is_found(tmp_path: Path) -> None:
-    """Files with the .dc.html extension are discovered and parsed."""
-    canvas_dir = tmp_path / "canvas"
-    canvas_dir.mkdir()
-    (canvas_dir / "canvas.dc.html").write_text(_CANVAS_XDC, encoding="utf-8")
-    map_path = tmp_path / "map.json"
-    map_path.write_text(json.dumps(_EMPTY_MAP), encoding="utf-8")
-
-    added = MAP_UPDATER.update(tmp_path, map_path)
-
-    assert added == ["Screen One", "Screen Two"]
+def test_page_titles_reads_the_committed_sample_export() -> None:
+    """The sample export kept in this repository yields its two page titles."""
+    assert MAP_UPDATER.page_titles(_SAMPLE.read_text(encoding="utf-8")) == ["Alpha screen", "Beta screen"]
 
 
-# ---------------------------------------------------------------------------
-# DC-44: extract_states_data tests
-# ---------------------------------------------------------------------------
-
-# xdc canvas with demo/screen on two entries and one entry without either.
-_CANVAS_XDC_WITH_STATES = (
-    '<!DOCTYPE html><html><body>'
-    '<script type="text/x-dc">'
-    'const STATES = {'
-    '"Overview": {"s": {"demo": "admin", "screen": "overview"}}, '
-    '"Dashboard": {"s": {"demo": "user", "screen": "dashboard"}}, '
-    '"Sign_in": {"s": {}}'
-    '};'
-    '</script></body></html>'
-)
-
-# xdc canvas where one entry has only s.demo and another has only s.screen.
-_CANVAS_XDC_ASYMMETRIC = (
-    '<!DOCTYPE html><html><body>'
-    '<script type="text/x-dc">'
-    'const STATES = {'
-    '"DemoOnly": {"s": {"demo": "admin"}}, '
-    '"ScreenOnly": {"s": {"screen": "home"}}'
-    '};'
-    '</script></body></html>'
-)
-
-# xdc canvas where both entries share the same s.demo value.
-_CANVAS_XDC_SHARED_DEMO = (
-    '<!DOCTYPE html><html><body>'
-    '<script type="text/x-dc">'
-    'const STATES = {'
-    '"Screen A": {"s": {"demo": "admin", "screen": "screen_a"}}, '
-    '"Screen B": {"s": {"demo": "admin", "screen": "screen_b"}}'
-    '};'
-    '</script></body></html>'
-)
-
-# xdc canvas where no entry has s.demo or s.screen.
-_CANVAS_XDC_NO_DEMOS_SCREENS = (
-    '<!DOCTYPE html><html><body>'
-    '<script type="text/x-dc">'
-    'const STATES = {"Screen One": {"s": {}}, "Screen Two": {"s": {}}};'
-    '</script></body></html>'
+# Any title the engine accepts. Braces are left out only because the fixture
+# repeats the title in page markup, where they would read as a template hole.
+_TITLE_TEXT = st.text(
+    alphabet=st.characters(exclude_categories=("C", "Zl", "Zp"), exclude_characters="<>{}"),
+    min_size=1,
+    max_size=40,
 )
 
 
-# ---------------------------------------------------------------------------
-# _parse_states_json direct tests (DC-43 cleanup)
-# ---------------------------------------------------------------------------
+@settings(max_examples=25, deadline=None)
+@given(titles=st.lists(_TITLE_TEXT, min_size=1, max_size=3, unique=True))
+def test_page_titles_matches_ingest_for_any_title(titles: list[str]) -> None:
+    """The reader and the engine's ingest name the same pages identically."""
+    pages = [GENERATOR.PageSpec(title=escape(title, quote=False), label="Label", screen="s") for title in titles]
+    html = GENERATOR.build_bundle(pages=pages)
 
-# A minimal xdc canvas with valid STATES JSON.
-_CANVAS_XDC_MINIMAL_STATES = (
-    '<!DOCTYPE html><html><body>'
-    '<script type="text/x-dc">'
-    'const STATES = {"A": {}};'
-    '</script></body></html>'
-)
+    assert MAP_UPDATER.page_titles(html) == [page.title for page in INGEST.ingest(html).pages] == titles
 
-# A canvas whose STATES block is syntactically present but not valid JSON.
-_CANVAS_XDC_MALFORMED_STATES = (
-    '<!DOCTYPE html><html><body>'
-    '<script type="text/x-dc">'
-    'const STATES = { not: valid };'
-    '</script></body></html>'
-)
+
+# -- page_titles: untrusted input (R5) ----------------------------------------
+
+
+def test_page_titles_unpacks_only_the_head_of_a_page() -> None:
+    """A page that expands to 200 MiB yields its title in a fraction of that memory."""
+    html = _raw_export([_gzip(b"<title>Big</title>", padding_mib=200)])
+
+    tracemalloc.start()
+    try:
+        titles = MAP_UPDATER.page_titles(html)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert titles == ["Big"]
+    assert peak < 16 * 1024 * 1024
+
+
+def test_page_titles_refuses_more_pages_than_the_limit() -> None:
+    """An export listing more than 1,000 pages is refused."""
+    html = _raw_export([_gzip(b"<title>Same</title>")] * 1001)
+
+    with pytest.raises(ValueError, match="1001 pages"):
+        MAP_UPDATER.page_titles(html)
+
+
+def test_page_titles_refuses_a_page_list_that_repeats_a_page() -> None:
+    """One page listed many times is refused, as ingest refuses it."""
+    html = _raw_export([_gzip(b"<title>Same</title>")])
+    html = html.replace('["page-0"]', json.dumps(["page-0"] * 3))
+
+    with pytest.raises(ValueError, match="page_order"):
+        MAP_UPDATER.page_titles(html)
+
+
+def test_page_titles_refuses_a_title_the_map_could_not_hold() -> None:
+    """A title over the engine's map limit of 200 characters is refused."""
+    assert MAP_UPDATER.page_titles(_raw_export([_gzip(b"<title>" + b"x" * 200 + b"</title>")])) == ["x" * 200]
+
+    with pytest.raises(ValueError, match="longer than 200"):
+        MAP_UPDATER.page_titles(_raw_export([_gzip(b"<title>" + b"x" * 201 + b"</title>")]))
+
+
+def test_page_titles_refuses_a_file_that_is_not_an_export() -> None:
+    """A plain HTML file is refused, never read as an export with no screens."""
+    with pytest.raises(ValueError, match="not a bundled design export"):
+        MAP_UPDATER.page_titles("<!DOCTYPE html><html><body></body></html>")
+
+
+def test_page_titles_refuses_a_page_without_a_title() -> None:
+    """A page the reader cannot name stops the read, so no list comes out short."""
+    html = _raw_export([_gzip(b"<title>One</title>"), _gzip(b"<html></html>")])
+
+    with pytest.raises(ValueError, match="page 2 has no <title>"):
+        MAP_UPDATER.page_titles(html)
+
+
+# -- _parse_states_json (DC-43) -----------------------------------------------
 
 
 def test_parse_states_json_valid_returns_dict() -> None:
-    """_parse_states_json returns the parsed dict for a well-formed STATES block.
-
-    Traces to DC-43 cleanup AC-2.
-    """
-    result = MAP_UPDATER._parse_states_json(_CANVAS_XDC_MINIMAL_STATES)
-
-    assert result == {"A": {}}
+    """A well-formed STATES block parses to its dict."""
+    assert MAP_UPDATER._parse_states_json('const STATES = {"A": {}};') == {"A": {}}
 
 
 def test_parse_states_json_bad_json_returns_none() -> None:
-    """_parse_states_json returns None when the STATES block is not valid JSON.
-
-    Exercises the JSONDecodeError guard path. Traces to DC-43 cleanup AC-2.
-    """
-    result = MAP_UPDATER._parse_states_json(_CANVAS_XDC_MALFORMED_STATES)
-
-    assert result is None
+    """A STATES block that is not valid JSON parses to None."""
+    assert MAP_UPDATER._parse_states_json("const STATES = { not: valid };") is None
 
 
 def test_parse_states_json_no_block_returns_none() -> None:
-    """_parse_states_json returns None when no STATES block is present.
-
-    Traces to DC-43 cleanup AC-2.
-    """
-    result = MAP_UPDATER._parse_states_json(_CANVAS_NO_TEMPLATE)
-
-    assert result is None
+    """HTML without a STATES block parses to None."""
+    assert MAP_UPDATER._parse_states_json("<!DOCTYPE html><html></html>") is None
 
 
-def test_extract_states_data_full() -> None:
-    """extract_states_data returns titles, demos, and screens from a full xdc canvas.
-
-    Traces to DC-44 AC-1.
-    """
-    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_XDC_WITH_STATES)
-
-    assert titles == ["Overview", "Dashboard", "Sign_in"]
-    assert demos == ["admin", "user"]
-    assert screens == ["/overview", "/dashboard"]
+# -- extract_states_data: personas and routes (R3) ----------------------------
 
 
-def test_extract_states_data_no_demo_no_screen() -> None:
-    """When no entry has s.demo or s.screen, demos and screens are empty.
-
-    Traces to DC-44 AC-3.
-    """
-    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_XDC_NO_DEMOS_SCREENS)
-
-    assert titles == ["Screen One", "Screen Two"]
-    assert demos == []
-    assert screens == []
+def test_extract_states_data_without_a_block_gives_titles_only() -> None:
+    """A fresh export has screen names but no personas and no routes."""
+    assert MAP_UPDATER.extract_states_data(_export()) == (_TITLES, [], [])
 
 
-def test_extract_states_data_bundler_format() -> None:
-    """Legacy bundler format yields titles but empty demos and screens.
+def test_extract_states_data_block_feeds_personas_and_routes_only() -> None:
+    """STATES keys name no screen; its demo and screen values are collected once, in order."""
+    states = json.dumps(
+        {
+            "Other A": {"s": {"demo": "admin", "screen": "overview"}},
+            "Other B": {"s": {"demo": "admin"}},
+            "Other C": {"s": {"screen": "usage"}},
+            "Other D": {"s": {}},
+        }
+    )
 
-    Traces to DC-44 AC-4.
-    """
-    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_BUNDLER)
-
-    assert titles == ["Screen One", "Screen Two"]
-    assert demos == []
-    assert screens == []
-
-
-def test_extract_states_data_no_block() -> None:
-    """HTML with no recognised block returns three empty lists.
-
-    Traces to DC-44 AC-5.
-    """
-    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_NO_TEMPLATE)
-
-    assert titles == []
-    assert demos == []
-    assert screens == []
+    assert MAP_UPDATER.extract_states_data(_export(states)) == (_TITLES, ["admin"], ["/overview", "/usage"])
 
 
-def test_extract_states_data_malformed_states_returns_empty() -> None:
-    """extract_states_data returns three empty lists when STATES JSON is malformed.
-
-    Exercises the guard path: STATES pattern present, _parse_states_json returns
-    None, falls back to ([], [], []) rather than the bundler template.
-
-    Traces to DC-43 cleanup AC-2.
-    """
-    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_XDC_MALFORMED_STATES)
-
-    assert (titles, demos, screens) == ([], [], [])
+def test_extract_states_data_invalid_block_counts_as_absent() -> None:
+    """A STATES block that is not JSON costs no titles."""
+    assert MAP_UPDATER.extract_states_data(_export("{ not: valid }")) == (_TITLES, [], [])
 
 
-def test_extract_states_data_independent_skips() -> None:
-    """s.demo and s.screen are skipped independently per entry.
-
-    One entry with only s.demo, another with only s.screen. Each key is
-    collected from the entry that has it, regardless of the other.
-
-    Traces to DC-44 AC-2.
-    """
-    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_XDC_ASYMMETRIC)
-
-    assert titles == ["DemoOnly", "ScreenOnly"]
-    assert demos == ["admin"]    # only DemoOnly contributes
-    assert screens == ["/home"]  # only ScreenOnly contributes
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param('{"A": ' + "[" * 100_000 + "]" * 100_000 + "}", id="nested-too-deep"),
+        pytest.param('{"A": ' + "9" * 5000 + "}", id="number-too-long"),
+    ],
+)
+def test_extract_states_data_block_the_parser_gives_up_on_costs_no_titles(block: str) -> None:
+    """A STATES block that JSON parsing cannot finish counts as absent."""
+    assert MAP_UPDATER.extract_states_data(_export(block)) == (_TITLES, [], [])
 
 
-def test_extract_states_data_deduplicates() -> None:
-    """Shared s.demo values are deduplicated in insertion order.
+def test_extract_states_data_ignores_values_that_are_not_text() -> None:
+    """A number or list where a name belongs is skipped, and titles stay."""
+    states = json.dumps({"A": {"s": {"demo": 1, "screen": ["x"]}}, "B": {"s": {"demo": "user", "screen": 5}}})
 
-    Traces to DC-44 AC-1.
-    """
-    titles, demos, screens = MAP_UPDATER.extract_states_data(_CANVAS_XDC_SHARED_DEMO)
+    assert MAP_UPDATER.extract_states_data(_export(states)) == (_TITLES, ["user"], [])
 
-    assert titles == ["Screen A", "Screen B"]
-    assert demos == ["admin"]  # appears twice in source, returned once
-    assert screens == ["/screen_a", "/screen_b"]
+
+# -- update and the script entry point ----------------------------------------
+
+
+def test_update_adds_one_stub_per_page_title(tmp_path: Path) -> None:
+    """Every page title missing from the map gets a stub entry."""
+    export_dir, map_path = _project(tmp_path)
+
+    assert MAP_UPDATER.update(export_dir, map_path) == _TITLES
+    screens = json.loads(map_path.read_text(encoding="utf-8"))["screens"]
+    assert screens == [{"title": title, "marked": False, "route": "REPLACE-ME"} for title in _TITLES]
+
+
+def test_update_adds_only_missing_titles_and_keeps_existing_entries(tmp_path: Path) -> None:
+    """An entry the owner edited is left exactly as it was."""
+    edited = {"title": _TITLES[0], "marked": True, "route": "/real", "regions": []}
+    export_dir, map_path = _project(tmp_path, [edited])
+
+    assert MAP_UPDATER.update(export_dir, map_path) == _TITLES[1:]
+    assert json.loads(map_path.read_text(encoding="utf-8"))["screens"][0] == edited
+
+
+def test_update_does_not_write_when_nothing_is_new(tmp_path: Path) -> None:
+    """The map's bytes are untouched when every title is present."""
+    export_dir, map_path = _project(tmp_path, [{"title": title} for title in _TITLES])
+    before = map_path.read_bytes()
+
+    assert MAP_UPDATER.update(export_dir, map_path) == []
+    assert map_path.read_bytes() == before
+
+
+def test_update_refuses_a_canvas_with_two_html_files(tmp_path: Path) -> None:
+    """The engine takes exactly one bundle per canvas folder, and so does the script."""
+    export_dir, map_path = _project(tmp_path)
+    (export_dir / "Canvas" / "preview.html").write_text("x", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="2 .html files"):
+        MAP_UPDATER.update(export_dir, map_path)
+
+
+def test_script_mode_resolves_map_path_from_the_repository_root(tmp_path: Path) -> None:
+    """``map_path`` is read as the engine reads it: relative to the project root."""
+    _, map_path = _project(tmp_path)
+    config = {"design_export_path": "design-export", "map_path": "design-export/map.json"}
+    (tmp_path / "design-compare.json").write_text(json.dumps(config), encoding="utf-8")
+
+    subprocess.run([sys.executable, str(_SCRIPT), str(tmp_path)], check=True, capture_output=True)
+
+    titles = [screen["title"] for screen in json.loads(map_path.read_text(encoding="utf-8"))["screens"]]
+    assert titles == _TITLES
