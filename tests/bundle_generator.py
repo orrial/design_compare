@@ -142,6 +142,8 @@ class PageSpec:
             ``"The <title>"`` when ``None``.
         screen: The screen name in the markup's state and props; the
             lower-cased, dash-joined title when ``None``.
+        label: The page's name on the outer gallery (its ``<iframe title>``);
+            the title when ``None``. Real exports use a shorter one (DC-49).
     """
 
     title: str
@@ -149,6 +151,7 @@ class PageSpec:
     heading: str | None = None
     detail: str | None = None
     screen: str | None = None
+    label: str | None = None
 
 
 # The two pages a build holds when it is given no PageSpecs (DC-8's fixture).
@@ -274,9 +277,9 @@ def build_bundle(
     # string of a viewer shell whose boards reference those same keys.
     manifest: dict[str, dict[str, Any]] = {}
     boards = []
-    for page_key, shell in built:
+    for spec, (page_key, shell) in zip(specs, built):
         manifest[page_key] = _entry(shell.encode("utf-8"), "text/html", compressed=True)
-        title = re.search(r"<title>([^<]*)</title>", shell).group(1)
+        title = spec.label or re.search(r"<title>([^<]*)</title>", shell).group(1)
         boards.append(
             f'<div class="board"><h2>{title}</h2>'
             f'<iframe data-page-id="{page_key}" title="{title}"></iframe></div>'

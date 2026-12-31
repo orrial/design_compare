@@ -1522,7 +1522,7 @@ def test_the_filled_conventional_project_loads_from_the_skeleton(tmp_path: Path)
     (tmp_path / "design-export" / "canvas").mkdir(parents=True)
     (tmp_path / "design-export" / "canvas" / "canvas.html").write_text("x", encoding="utf-8")
     (tmp_path / "login-states").mkdir()
-    for name in ("map.json", "routes.json", "personas.json", "login-states/active.json"):
+    for name in ("design-export/map.json", "design-export/routes.json", "design-export/personas.json", "login-states/active.json"):
         (tmp_path / name).write_text("{}", encoding="utf-8")
     (tmp_path / "fonts").mkdir()
     loaded = CFG.load_config(tmp_path / CFG.CONFIG_FILENAME)
@@ -1532,7 +1532,7 @@ def test_the_filled_conventional_project_loads_from_the_skeleton(tmp_path: Path)
 def test_the_unfilled_skeleton_fails_naming_a_missing_path(tmp_path: Path) -> None:
     """Merged without being filled in, the skeleton fails loudly instead of passing."""
     (tmp_path / CFG.CONFIG_FILENAME).write_text(_SKELETON.read_text(encoding="utf-8"), encoding="utf-8")
-    with pytest.raises(CFG.ConfigError, match="map_path: 'map.json'"):
+    with pytest.raises(CFG.ConfigError, match="map_path: 'design-export/map.json'"):
         CFG.load_config(tmp_path / CFG.CONFIG_FILENAME)
 
 

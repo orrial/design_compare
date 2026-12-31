@@ -405,7 +405,8 @@ class Session:
         Raises:
             ApiError: On a non-2xx response.
         """
-        data = self.get_json(f"/repos/{repo}/contents/{path}?ref={ref}")
+        # Customer folder and file names may hold spaces or non-ASCII letters.
+        data = self.get_json(f"/repos/{repo}/contents/{urllib.parse.quote(path)}?ref={ref}")
         if data.get("content"):
             return base64.b64decode(data["content"]).decode("utf-8")
         # Large file: GitHub omits content and provides sha instead.

@@ -165,9 +165,12 @@ class Receiver:
         populated = False
         try:
             paths = session.list_tree(full_name, head)
-            all_dc = [p for p in paths if p.endswith(".dc.html")]
-            canvas_paths = [p for p in all_dc if p.startswith("design-export/")]
-            print(f"[welcome] tree_size={len(paths)} all_dc_html={all_dc} canvas_paths={canvas_paths}")
+            # The engine's canvas rule: design-export/<canvas>/<one bundle>.html.
+            canvas_paths = [p for p in paths if p.count("/") == 2 and p.startswith("design-export/") and p.endswith(".html")]
+            print(f"[welcome] tree_size={len(paths)} canvas_paths={canvas_paths}")
+            # A short list would look complete, so an ambiguous folder stops the pre-fill.
+            if len({p.rsplit("/", 1)[0] for p in canvas_paths}) != len(canvas_paths):
+                raise ValueError("a canvas folder holds several .html files")
             if canvas_paths:
                 titles: list[str] = []
                 demos: list[str] = []
@@ -188,7 +191,7 @@ class Receiver:
                 screens = list(dict.fromkeys(screens))
                 # extract_states_data already prefixes each slug with "/";
                 # populated_routes_bytes adds its own "/" — strip first to prevent "//slug".
-                screens_clean = [sc.lstrip("/") for sc in screens]
+                screens_clean = list(dict.fromkeys(sc.lstrip("/") for sc in screens))
                 print(f"[welcome] deduped titles={titles} demos={demos} screens={screens_clean}")
                 map_bytes = rendering.populated_map_bytes(titles)
                 personas_bytes = rendering.populated_personas_bytes(demos)
