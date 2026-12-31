@@ -23,13 +23,14 @@ Anyone with write access to the repository can press the button.
 ### One-time setup
 
 Run once, before the first press, signed in to `gcloud` as an owner of the project. It lets this repository's deploy
-workflow on `main`, and nothing else, sign in without a stored key.
+workflow on `main`, and nothing else, sign in without a stored key. The service and its account come first
+([initial deploy](#initial-cloud-run-staging-deploy-m7c), steps 1 to 5).
 
 ```
 PROJECT=design-compare-receiver
 REGION=europe-west1
 SA=github-deployer@design-compare-receiver.iam.gserviceaccount.com
-RUNTIME=810375498693-compute@developer.gserviceaccount.com
+RUNTIME=receiver-runtime@design-compare-receiver.iam.gserviceaccount.com
 POOL=projects/810375498693/locations/global/workloadIdentityPools/github
 
 gcloud services enable iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com cloudresourcemanager.googleapis.com --project $PROJECT
@@ -76,9 +77,21 @@ Google can take up to five minutes to apply these. A new account can take a minu
 See what serves, and roll back to an earlier revision:
 
 ```
-gcloud run revisions list --service design-compare-receiver --project design-compare-receiver --region europe-west1
+gcloud run revisions list --service design-compare-receiver --project design-compare-receiver --region europe-west1 \
+  --format="table(metadata.name,metadata.creationTimestamp,spec.serviceAccountName)"
 gcloud run services update-traffic design-compare-receiver --project design-compare-receiver --region europe-west1 \
   --to-revisions=<earlier-revision>=100
+```
+
+Roll back only to a revision whose account is `receiver-runtime`. Older ones ran as the default compute account, which
+can no longer read the secrets, so they cannot start. For code from before that, deploy the old image again with its
+engine version, then move the traffic (a rollback holds it on the revision you picked):
+
+```
+gcloud run deploy design-compare-receiver --project design-compare-receiver --region europe-west1 \
+  --image <old-image> --update-env-vars DC_ENGINE_SHA=<its-commit>
+gcloud run services update-traffic design-compare-receiver --project design-compare-receiver --region europe-west1 \
+  --to-latest
 ```
 
 The next press moves the traffic to the newest version again.
@@ -118,9 +131,13 @@ and harmless.
 
 ### Steps
 
-1. **Enable the APIs** (once per project):
+1. **Enable the APIs** (once per project). The first line points every
+   later command in this shell at the project, whatever your default
+   is. For another project, change it here, and `PROJECT`, `RUNTIME`
+   and `DEFAULT` in step 3 (`DEFAULT` starts with the project number).
 
    ```
+   export CLOUDSDK_CORE_PROJECT=design-compare-receiver
    gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
    ```
 
@@ -130,7 +147,8 @@ and harmless.
    gcloud artifacts repositories create <repo> --repository-format=docker --location=<region>
    ```
 
-3. **Store the three secret values in Secret Manager** (the other
+3. **Store the three secret values in Secret Manager, and give the
+   service its own account** (the other
    three required values are deployment configuration, not secrets,
    and go directly on the service in step 5):
 
@@ -148,6 +166,32 @@ and harmless.
    diagnosis. Feed each value through `printf '%s' <value> |` instead
    of pasting multi-line input, so what is stored is exactly the
    value.
+
+   The service runs as `receiver-runtime`, which can read these three
+   secrets and nothing else. It gets no role on the project. The last
+   command is for step 4: builds run as the default compute account,
+   and this role is all it needs.
+
+   ```
+   PROJECT=design-compare-receiver
+   RUNTIME=receiver-runtime@design-compare-receiver.iam.gserviceaccount.com
+   DEFAULT=810375498693-compute@developer.gserviceaccount.com
+
+   gcloud iam service-accounts create receiver-runtime --project $PROJECT
+
+   gcloud secrets add-iam-policy-binding dc-app-id --project $PROJECT \
+     --role=roles/secretmanager.secretAccessor --member="serviceAccount:$RUNTIME"
+   gcloud secrets add-iam-policy-binding dc-webhook-secret --project $PROJECT \
+     --role=roles/secretmanager.secretAccessor --member="serviceAccount:$RUNTIME"
+   gcloud secrets add-iam-policy-binding dc-private-key --project $PROJECT \
+     --role=roles/secretmanager.secretAccessor --member="serviceAccount:$RUNTIME"
+
+   gcloud projects add-iam-policy-binding $PROJECT \
+     --role=roles/cloudbuild.builds.builder --member="serviceAccount:$DEFAULT" --condition=None
+   ```
+
+   A new account can take a minute to appear: if a grant says
+   `receiver-runtime` does not exist, wait and run it again.
 
 4. **Build and push the image** from the repo root. Because the
    Dockerfile sits at `app/Dockerfile` (not the workspace root),
@@ -173,7 +217,9 @@ and harmless.
    ```
    gcloud run deploy design-compare-receiver \
      --image <region>-docker.pkg.dev/<project>/<repo>/design-compare-receiver:v1 \
+     --project $PROJECT \
      --region <region> \
+     --service-account $RUNTIME \
      --allow-unauthenticated \
      --set-env-vars=DC_ENGINE_REPOSITORY=<owner/repo>,DC_ENGINE_SHA=<40-hex-sha>,DC_APP_BOT_LOGIN=<app-slug>[bot] \
      --set-secrets=DC_APP_ID=dc-app-id:latest,DC_WEBHOOK_SECRET=dc-webhook-secret:latest,DC_PRIVATE_KEY=dc-private-key:latest
@@ -181,13 +227,27 @@ and harmless.
 
    The deploy prints the service URL. `DC_PORT` needs no setting: the
    receiver serves on 8080 by default, Cloud Run's default port — if
-   you ever pass `--port`, set `DC_PORT` to the same value. The
-   service account needs `roles/secretmanager.secretAccessor` for the
-   secret references to resolve (`gcloud run services describe
-   design-compare-receiver --region <region>` shows the account;
-   `gcloud projects add-iam-policy-binding <project>
-   --member=serviceAccount:<account> --role=roles/secretmanager.secretAccessor`
-   grants the role).
+   you ever pass `--port`, set `DC_PORT` to the same value.
+
+   **Then take the default compute account's rights away.** Google may
+   give it Editor on a new project. First check that the service runs
+   as `receiver-runtime`: this must print that account.
+
+   ```
+   gcloud run services describe design-compare-receiver --project $PROJECT --region <region> \
+     --format="value(spec.template.spec.serviceAccountName)"
+   ```
+
+   Only if it does:
+
+   ```
+   gcloud projects remove-iam-policy-binding $PROJECT \
+     --role=roles/editor --member="serviceAccount:$DEFAULT" --condition=None
+   gcloud projects remove-iam-policy-binding $PROJECT \
+     --role=roles/secretmanager.secretAccessor --member="serviceAccount:$DEFAULT" --condition=None
+   ```
+
+   A "binding not found" answer means the account never had that role.
 
 6. **Point the webhook at the service.**
 

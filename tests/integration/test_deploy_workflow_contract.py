@@ -1,13 +1,15 @@
-"""L2 contract and L3 rehearsal: the ``deploy-receiver`` workflow and its runbook (DC-50).
+"""L2 contract and L3 rehearsal: the ``deploy-receiver`` workflow and its runbook (DC-50, DC-51).
 
 The button cannot be pressed before the workflow is on ``main`` and the owner
 has done the one-time Google Cloud setup, so everything that can be proven
-first is proven here. :func:`check_workflow` and :func:`check_runbook` return
-the problems they find, and the mutation cases prove that each rule fails when
-it is broken. The rehearsal runs the workflow's own shell steps, with stand-ins
-for ``gh``, ``docker`` and ``gcloud``, against the real receiver server.
-Traces to R1–R13 in
-``.requirements/20261231T124306Z_one_button_deploy/REQUIREMENTS.md``.
+first is proven here. :func:`check_workflow`, :func:`check_runbook` and
+:func:`check_accounts` return the problems they find, and the mutation cases
+prove that each rule fails when it is broken. The rehearsal runs the workflow's
+own shell steps, with stand-ins for ``gh``, ``docker`` and ``gcloud``, against
+the real receiver server. Traces to R1–R13 in
+``.requirements/20261231T124306Z_one_button_deploy/REQUIREMENTS.md`` and to R4,
+R5 and R8 in
+``.requirements/20261231T220550Z_receiver_service_account/REQUIREMENTS.md``.
 """
 
 from __future__ import annotations
@@ -45,7 +47,8 @@ _IMAGE = f"{_HOST}/{_PROJECT}/design-compare/{_SERVICE}:${{{{ github.sha }}}}"
 _POOL = f"projects/{_PROJECT_NUMBER}/locations/global/workloadIdentityPools/github"
 _PROVIDER = f"{_POOL}/providers/design-compare"
 _DEPLOYER = f"github-deployer@{_PROJECT}.iam.gserviceaccount.com"
-_RUNTIME = f"{_PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+_RUNTIME = f"receiver-runtime@{_PROJECT}.iam.gserviceaccount.com"
+_DEFAULT_ACCOUNT = f"{_PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 _PINNED = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 _STEP_ORDER = ["checkout", "guard", "build", "auth", "setup-gcloud", "push", "deploy", "serving", "unsigned"]
 _RUN = "gcloud run"
@@ -67,7 +70,7 @@ _SCRIPTS = {
     "build": ['docker build --tag "$IMAGE" --file app/Dockerfile .'],
     "push": [f"gcloud auth configure-docker {_HOST} --quiet", 'docker push "$IMAGE"'],
     "deploy": [
-        f'{_RUN} deploy {_SERVICE} {_AT} --image "$IMAGE" --update-env-vars '
+        f'{_RUN} deploy {_SERVICE} {_AT} --image "$IMAGE" --service-account {_RUNTIME} --update-env-vars '
         '"DC_ENGINE_REPOSITORY=$GITHUB_REPOSITORY,DC_ENGINE_SHA=$GITHUB_SHA" --quiet',
         f"{_RUN} services update-traffic {_SERVICE} {_AT} --to-latest --quiet",
     ],
@@ -98,6 +101,19 @@ _GRANTS = {
         "roles/iam.workloadIdentityUser",
         f"principalSet://iam.googleapis.com/{_POOL}/attribute.repository_id/1489013109",
     ),
+}
+_FIRST_DEPLOY = "## Initial Cloud Run staging deploy (M7c)"
+_SECRETS = ("dc-app-id", "dc-webhook-secret", "dc-private-key")
+_ACCESSOR = "roles/secretmanager.secretAccessor"
+_BUILDER = "roles/cloudbuild.builds.builder"
+
+# The accounts (DC-51): what the first deployment grants, and what it then takes away.
+_ACCOUNT_GRANTS = {("secrets", secret, _ACCESSOR, f"serviceAccount:{_RUNTIME}") for secret in _SECRETS} | {
+    ("projects", _PROJECT, _BUILDER, f"serviceAccount:{_DEFAULT_ACCOUNT}"),
+}
+_ACCOUNT_REMOVALS = {
+    ("projects", _PROJECT, "roles/editor", f"serviceAccount:{_DEFAULT_ACCOUNT}"),
+    ("projects", _PROJECT, _ACCESSOR, f"serviceAccount:{_DEFAULT_ACCOUNT}"),
 }
 _APIS = {"iam.googleapis.com", "iamcredentials.googleapis.com", "sts.googleapis.com", "cloudresourcemanager.googleapis.com"}
 _CLAIMS = ("repository_id", "repository_owner_id", "ref", "workflow_ref")
@@ -239,17 +255,22 @@ def check_workflow(workflow: dict[str, Any]) -> list[str]:
     return problems
 
 
-def _setup_commands(text: str) -> list[list[str]]:
-    """Read the commands of the runbook's one-button section.
+def _setup_commands(text: str, title: str = _SECTION) -> list[list[str]]:
+    """Read the commands of one runbook section.
 
     Args:
         text: The whole runbook.
+        title: The section's heading line.
 
     Returns:
         The commands of the section's code blocks, with its ``NAME=value`` lines substituted.
     """
-    section = text.partition(f"\n{_SECTION}")[2].partition("\n## ")[0]
-    code = "\n".join(textwrap.dedent(block) for block in re.findall(r"```[a-z]*\n(.*?)```", section, re.DOTALL))
+    section = text.partition(f"\n{title}")[2].partition("\n## ")[0]
+    code = "\n".join(
+        textwrap.dedent(block) for block in re.findall(r"```[a-z]*\n(.*?)```", section, re.DOTALL)
+    )
+    # A ``<placeholder>`` would read as two redirections and cut its command apart.
+    code = re.sub(r"<([A-Za-z0-9/ _-]+)>", r"\1", code)
     names: dict[str, str] = {}
     lines: list[str] = []
     for line in code.splitlines():
@@ -325,6 +346,89 @@ def check_runbook(text: str) -> list[str]:
     expect("no policy replacement", [words for words in commands if "set-iam-policy" in words], [])
     rollback = [words for words in find("run", "services", "update-traffic") if "--to-revisions" in _options(words)]
     expect("rollback command given", bool(rollback), True)
+    # A rollback holds the traffic, so a redeployed old image gets none until it is moved back.
+    moved = [words for words in find("run", "services", "update-traffic") if "--to-latest" in _options(words)]
+    expect("redeploy gets the traffic", bool(moved), True)
+    # A revision made before DC-51 cannot start, so the list must say which account each one has.
+    listed = [str(_options(words).get("--format")) for words in find("run", "revisions", "list")]
+    expect("revision list shows the account", any("spec.serviceAccountName" in shown for shown in listed), True)
+    warning = "Roll back only to a revision whose account is `receiver-runtime`"
+    expect("rollback floor warned", warning in " ".join(text.split()), True)
+    return problems
+
+
+def check_accounts(text: str) -> list[str]:
+    """Find what is wrong with the accounts the first deployment sets up (DC-51).
+
+    Args:
+        text: The whole runbook.
+
+    Returns:
+        A list of problems; empty when the service gets its three secrets and nothing else.
+    """
+    problems: list[str] = []
+    commands = _setup_commands(text, _FIRST_DEPLOY)
+
+    def expect(rule: str, actual: Any, wanted: Any) -> None:
+        """Record a rule that does not hold.
+
+        Args:
+            rule: The rule's name.
+            actual: What the file has.
+            wanted: What it must have.
+        """
+        if actual != wanted:
+            problems.append(f"{rule}: expected {wanted!r}, got {actual!r}")
+
+    def places(*prefix: str) -> list[int]:
+        """Say where the commands starting with ``gcloud`` and these words are.
+
+        Args:
+            *prefix: The words after ``gcloud``.
+
+        Returns:
+            Their positions, in the section's order.
+        """
+        return [at for at, words in enumerate(commands) if words[: len(prefix) + 1] == ["gcloud", *prefix]]
+
+    grants: list[tuple[int, tuple[str, str, str | None, str | None]]] = []
+    removals: list[tuple[int, tuple[str, str, str | None, str | None]]] = []
+    for at, words in enumerate(commands):
+        for verb, found in (("add-iam-policy-binding", grants), ("remove-iam-policy-binding", removals)):
+            if verb in words:
+                index, options = words.index(verb), _options(words)
+                binding = (" ".join(words[1:index]), words[index + 1], options.get("--role"), options.get("--member"))
+                found.append((at, binding))
+                if binding[0] != "projects":
+                    expect(f"project named: {verb} {binding[1]}", options.get("--project"), _PROJECT)
+
+    creates, deploys, builds = places("iam", "service-accounts", "create"), places("run", "deploy"), places("builds")
+    expect("accounts created", [commands[at][4] for at in creates], ["receiver-runtime"])
+    expect("roles granted", sorted((b for _, b in grants), key=str), sorted(_ACCOUNT_GRANTS, key=str))
+    expect("roles removed", sorted((b for _, b in removals), key=str), sorted(_ACCOUNT_REMOVALS, key=str))
+    for at in creates + deploys:
+        expect(f"project named: {' '.join(commands[at][1:4])}", _options(commands[at]).get("--project"), _PROJECT)
+    # The older steps name no project, so the section fixes it for the whole shell.
+    expect("project set first", commands[:1], [["export", f"CLOUDSDK_CORE_PROJECT={_PROJECT}"]])
+    expect("no policy replacement", [words for words in commands if "set-iam-policy" in words], [])
+    runtime = [at for at, binding in grants if binding[3] == f"serviceAccount:{_RUNTIME}"]
+    expect("account made before its grants", bool(creates and runtime) and creates[0] < runtime[0], True)
+
+    expect("one deploy", len(deploys), 1)
+    if deploys:
+        options = _options(commands[deploys[0]])
+        expect("deploys as", options.get("--service-account"), _RUNTIME)
+        named = [pair.partition("=")[2].partition(":")[0] for pair in str(options.get("--set-secrets")).split(",")]
+        expect("every secret the service reads is granted", sorted(named), sorted(_SECRETS))
+        # The old account reads the secrets until the service has moved off it.
+        expect("rights removed after the deploy", all(at > deploys[0] for at, _ in removals), True)
+        expect("grants made before the deploy", all(at < deploys[0] for at, _ in grants), True)
+    # Manual builds run as the default account, so its build role comes before the first build.
+    builder = [at for at, binding in grants if binding[2] == _BUILDER]
+    expect("build role before the build", bool(builder and builds) and builder[0] < builds[0], True)
+
+    # Anywhere in the file, prose included: the only mentions are the three grants and the removal.
+    expect("secret access mentioned outside those commands", text.count("secretAccessor"), len(_SECRETS) + 1)
     return problems
 
 
@@ -428,7 +532,8 @@ def _workflow_mutations() -> dict[str, Callable[[dict[str, Any]], None]]:
         "other-image-pushed": _rewrite("push", 'docker push "$IMAGE"', "docker push other"),
         "set-env-vars": _rewrite("deploy", "--update-env-vars", "--set-env-vars"),
         "made-public-again": _rewrite("deploy", "--to-latest", "--to-latest --allow-unauthenticated"),
-        "account-changed": _rewrite("deploy", "--image", "--service-account x@y --image"),
+        "account-changed": _rewrite("deploy", _RUNTIME, _DEFAULT_ACCOUNT),
+        "account-not-named": _rewrite("deploy", f"--service-account {_RUNTIME}", ""),
         "engine-pin-left": _rewrite("deploy", ",DC_ENGINE_SHA=$GITHUB_SHA", ""),
         "traffic-not-moved": _rewrite("deploy", "--to-latest", "--to-revisions=old=100"),
         "other-project": _rewrite("serving", "--project design-compare-receiver", "--project other"),
@@ -477,6 +582,10 @@ _RUNBOOK_MUTATIONS = {
     "policy-replaced": ("gcloud services enable", "gcloud projects set-iam-policy p policy.json\ngcloud services enable"),
     "project-left-to-chance": ("--project $PROJECT", ""),
     "hand-bump-left": ("### One-time setup", "The SHA must be bumped by hand.\n\n### One-time setup"),
+    "acts-as-the-default-account": (f"RUNTIME={_RUNTIME}", f"RUNTIME={_DEFAULT_ACCOUNT}"),
+    "revision-list-hides-the-account": ("spec.serviceAccountName", "status"),
+    "rollback-floor-not-warned": ("Roll back only to a revision", "Roll back to a revision"),
+    "redeploy-left-without-traffic": ("--to-latest", ""),
 }
 
 
@@ -487,6 +596,94 @@ def test_each_runbook_rule_fails_when_it_is_broken(name: str) -> None:
     head, marker, tail = _RUNBOOK.read_text(encoding="utf-8").partition(f"\n{_SECTION}")
     assert old in tail, old
     assert check_runbook(head + marker + tail.replace(old, new, 1)) != [], name
+
+
+def test_the_committed_first_deployment_sets_up_the_accounts() -> None:
+    """The service gets its three secrets and nothing else; the default account only builds."""
+    assert check_accounts(_RUNBOOK.read_text(encoding="utf-8")) == []
+
+
+# Each case replaces text in the first-deployment section, once unless it says all.
+_ACCOUNT_MUTATIONS = {
+    "account-not-created": ("service-accounts create receiver-runtime", "service-accounts create someone"),
+    "secret-not-granted": ("secrets add-iam-policy-binding dc-private-key", "secrets describe dc-private-key"),
+    "wider-secret-role": (f"--role={_ACCESSOR}", "--role=roles/secretmanager.admin"),
+    "secret-granted-on-the-project": (
+        "gcloud secrets add-iam-policy-binding dc-app-id",
+        "gcloud projects add-iam-policy-binding design-compare-receiver",
+    ),
+    "editor-kept": ("--role=roles/editor", "--role=roles/viewer"),
+    "secret-access-kept": (
+        f'--role={_ACCESSOR} --member="serviceAccount:$DEFAULT"',
+        '--role=roles/viewer --member="serviceAccount:$DEFAULT"',
+    ),
+    "no-build-role": (f"--role={_BUILDER}", "--role=roles/owner"),
+    "build-before-its-role": ("gcloud secrets create dc-app-id", "gcloud builds submit .\ngcloud secrets create dc-app-id"),
+    "deploys-as-the-default-account": ("--service-account $RUNTIME", f"--service-account {_DEFAULT_ACCOUNT}"),
+    "deploys-without-an-account": ("--service-account $RUNTIME", ""),
+    "secret-without-a-grant": ("DC_PRIVATE_KEY=dc-private-key:latest", "DC_PRIVATE_KEY=dc-private-key:latest,X=dc-new:1"),
+    "project-left-to-chance": ("--project $PROJECT", ""),
+    "grant-in-no-named-project": ("dc-app-id --project $PROJECT", "dc-app-id"),
+    "shell-project-not-set": ("export CLOUDSDK_CORE_PROJECT=design-compare-receiver", ""),
+    "policy-replaced": (
+        "gcloud secrets create dc-app-id",
+        "gcloud projects set-iam-policy p policy.json\ngcloud secrets create dc-app-id",
+    ),
+    "prose-grants-secret-access": ("### Steps", f"Grant {_ACCESSOR} on the project.\n\n### Steps"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_ACCOUNT_MUTATIONS))
+def test_each_account_rule_fails_when_it_is_broken(name: str) -> None:
+    """The accounts are checked, not merely described."""
+    old, new = _ACCOUNT_MUTATIONS[name]
+    head, marker, tail = _RUNBOOK.read_text(encoding="utf-8").partition(f"\n{_FIRST_DEPLOY}")
+    assert old in tail, old
+    assert check_accounts(head + marker + tail.replace(old, new, 1)) != [], name
+
+
+def _grant(secret: str) -> str:
+    """Spell the runbook's command that grants one secret.
+
+    Args:
+        secret: The secret's name.
+
+    Returns:
+        The command's two lines, as the runbook indents them.
+    """
+    return (
+        f"   gcloud secrets add-iam-policy-binding {secret} --project $PROJECT \\\n"
+        f'     --role={_ACCESSOR} --member="serviceAccount:$RUNTIME"\n'
+    )
+
+
+_REMOVE_EDITOR = (
+    "   gcloud projects remove-iam-policy-binding $PROJECT \\\n"
+    '     --role=roles/editor --member="serviceAccount:$DEFAULT" --condition=None\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("moved", "before", "rule"),
+    [
+        (
+            "   gcloud iam service-accounts create receiver-runtime --project $PROJECT\n",
+            "   gcloud projects add-iam-policy-binding $PROJECT",
+            "account made before its grants",
+        ),
+        (_grant("dc-private-key"), _REMOVE_EDITOR, "grants made before the deploy"),
+        (_REMOVE_EDITOR, "   gcloud run deploy design-compare-receiver", "rights removed after the deploy"),
+    ],
+    ids=["account-made-late", "granted-after-the-deploy", "removed-before-the-deploy"],
+)
+def test_each_order_rule_fails_alone_when_a_command_moves(moved: str, before: str, rule: str) -> None:
+    """Nothing is missing or added here, so only the order rule can notice."""
+    text = _RUNBOOK.read_text(encoding="utf-8")
+    assert text.count(moved) == 1, moved
+    rest = text.replace(moved, "")
+    assert before in rest, before
+    broken = rest.replace(before, moved + before, 1)
+    assert [problem.partition(":")[0] for problem in check_accounts(broken)] == [rule]
 
 
 # -- Rehearsal -----------------------------------------------------------------
