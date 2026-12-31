@@ -1,0 +1,83 @@
+# The deploy button (DC-50): puts the tested tip of main into service on Cloud Run
+# and moves the engine version new installs get to the same commit. Started by
+# hand; no key is stored here. The one-time Google Cloud setup and what a red run
+# means: app/DEPLOY.md, "Deploy with one button". Why it is built this way:
+# docs/SYSTEM_DESIGN-design-compare.md, section "DC-50". The contract test
+# (tests/integration/test_deploy_workflow_contract.py) keeps this file to it.
+# This repository's run logs are public: never print a service description.
+name: deploy-receiver
+
+'on':
+  workflow_dispatch:
+
+# A second press waits; cancelling a half-done deploy could leave traffic unmoved.
+concurrency:
+  group: deploy-receiver
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# bash, so that a failed command in a pipe fails the step (pipefail).
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deploy:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # read the ci run of this commit
+      id-token: write # keyless sign-in to Google Cloud
+    env:
+      IMAGE: europe-west1-docker.pkg.dev/design-compare-receiver/design-compare/design-compare-receiver:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Refuse anything but the tested tip of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=100" \
+            | python3 scripts/deploy_checks.py may-deploy --ref "$GITHUB_REF" --sha "$GITHUB_SHA" --tip "$tip"
+
+      # Before the sign-in: no credential file is in the folder the image is built from.
+      - name: Build the image
+        run: docker build --tag "$IMAGE" --file app/Dockerfile .
+
+      - name: Sign in to Google Cloud
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/810375498693/locations/global/workloadIdentityPools/github/providers/design-compare
+          service_account: github-deployer@design-compare-receiver.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Push the image
+        run: |
+          gcloud auth configure-docker europe-west1-docker.pkg.dev --quiet
+          docker push "$IMAGE"
+
+      # --update-env-vars keeps every other setting; --set-env-vars would delete them.
+      # The engine version moves with the receiver, which writes the files it reads.
+      - name: Deploy, then move all traffic to the new version
+        run: |
+          gcloud run deploy design-compare-receiver --project design-compare-receiver --region europe-west1 \
+            --image "$IMAGE" --update-env-vars "DC_ENGINE_REPOSITORY=$GITHUB_REPOSITORY,DC_ENGINE_SHA=$GITHUB_SHA" --quiet
+          gcloud run services update-traffic design-compare-receiver --project design-compare-receiver --region europe-west1 \
+            --to-latest --quiet
+
+      - name: Check that the new version is serving
+        run: |
+          gcloud run services describe design-compare-receiver --project design-compare-receiver --region europe-west1 --format=json \
+            | python3 scripts/deploy_checks.py serving --image "$IMAGE" --repository "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
+
+      - name: Check that the live webhook rejects an unsigned request
+        run: |
+          url=$(gcloud run services describe design-compare-receiver --project design-compare-receiver --region europe-west1 --format='value(status.url)')
+          python3 scripts/deploy_checks.py rejects-unsigned --url "$url/webhook"

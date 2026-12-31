@@ -1,11 +1,91 @@
 # Deploying and operating the design-compare GitHub App
 
 Operator runbook for the Cloud Run receiver. Sections in order:
-1. [Initial Cloud Run staging deploy](#initial-cloud-run-staging-deploy-m7c)
-2. [J0 staging checklist](#j0-staging-checklist)
-3. [M8 publish runbook](#m8-publish-runbook-make-the-app-publicly-installable)
-4. [Per-release checklist](#per-release-checklist)
-5. [Runner image retirement](#runner-image-retirement-standing-item)
+1. [Deploy with one button](#deploy-with-one-button) — how a new version goes live
+2. [Initial Cloud Run staging deploy](#initial-cloud-run-staging-deploy-m7c)
+3. [J0 staging checklist](#j0-staging-checklist)
+4. [M8 publish runbook](#m8-publish-runbook-make-the-app-publicly-installable)
+5. [Per-release checklist](#per-release-checklist)
+6. [Runner image retirement](#runner-image-retirement-standing-item)
+
+---
+
+## Deploy with one button
+
+Actions tab → **deploy-receiver** → **Run workflow** (branch `main`). Nothing to fill in.
+
+The run takes the latest commit of `main`, and refuses it unless its `ci` run passed. It builds the image, deploys it,
+sets the engine version new installs get (`DC_ENGINE_SHA`) to the same commit, moves all traffic to the new version,
+and checks that it is serving and that the webhook rejects an unsigned request. Other settings and secrets stay.
+
+Anyone with write access to the repository can press the button.
+
+### One-time setup
+
+Run once, before the first press, signed in to `gcloud` as an owner of the project. It lets this repository's deploy
+workflow on `main`, and nothing else, sign in without a stored key.
+
+```
+PROJECT=design-compare-receiver
+REGION=europe-west1
+SA=github-deployer@design-compare-receiver.iam.gserviceaccount.com
+RUNTIME=810375498693-compute@developer.gserviceaccount.com
+POOL=projects/810375498693/locations/global/workloadIdentityPools/github
+
+gcloud services enable iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com cloudresourcemanager.googleapis.com --project $PROJECT
+
+gcloud iam service-accounts create github-deployer --project $PROJECT
+
+gcloud iam workload-identity-pools create "github" --location=global --project $PROJECT
+
+gcloud iam workload-identity-pools providers create-oidc "design-compare" \
+  --project $PROJECT --location=global --workload-identity-pool=github \
+  --issuer-uri="https://token.actions.githubusercontent.com" \
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository_id=assertion.repository_id,attribute.repository_owner_id=assertion.repository_owner_id,attribute.ref=assertion.ref,attribute.workflow_ref=assertion.workflow_ref" \
+  --attribute-condition="assertion.repository_id == '1489013109' && assertion.repository_owner_id == '334984977' && assertion.ref == 'refs/heads/main' && assertion.workflow_ref == 'orrial/design_compare/.github/workflows/deploy-receiver.yml@refs/heads/main'"
+
+gcloud iam service-accounts add-iam-policy-binding $SA --project $PROJECT \
+  --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/$POOL/attribute.repository_id/1489013109"
+
+gcloud run services add-iam-policy-binding design-compare-receiver --project $PROJECT --region $REGION \
+  --role=roles/run.developer --member="serviceAccount:$SA"
+
+gcloud projects add-iam-policy-binding design-compare-receiver \
+  --role=roles/run.viewer --member="serviceAccount:$SA" --condition=None
+
+gcloud iam service-accounts add-iam-policy-binding $RUNTIME --project $PROJECT \
+  --role=roles/iam.serviceAccountUser --member="serviceAccount:$SA"
+
+gcloud artifacts repositories add-iam-policy-binding design-compare --project $PROJECT --location $REGION \
+  --role=roles/artifactregistry.writer --member="serviceAccount:$SA"
+```
+
+Google can take up to five minutes to apply these. A new account can take a minute to appear: if a command says
+`github-deployer` does not exist, wait a minute and run it again.
+
+### If a run is red
+
+| Failed step | What is live | What to do |
+|---|---|---|
+| Refuse anything but the tested tip of main | The old version | Wait for `ci` to pass on the latest commit, then press again (do not use "Re-run" on an old run). |
+| Build, sign in or push | The old version | Read the step's log. At sign-in: check the setup above. |
+| Deploy, then move all traffic | Usually the old version | Check what serves (below) before pressing again. |
+| Either check | **Possibly the new version** | Check what serves; roll back if it is broken. |
+
+See what serves, and roll back to an earlier revision:
+
+```
+gcloud run revisions list --service design-compare-receiver --project design-compare-receiver --region europe-west1
+gcloud run services update-traffic design-compare-receiver --project design-compare-receiver --region europe-west1 \
+  --to-revisions=<earlier-revision>=100
+```
+
+The next press moves the traffic to the newest version again.
+
+A rollback does **not** undo the engine version for installs made while the bad one was live: their welcome pull
+request carries it in the `uses: …@<sha>` line of `.github/workflows/design-compare.yml`. Change that line in each
+affected repository (see "Notify installers" below).
 
 ---
 
@@ -80,7 +160,10 @@ and harmless.
      .
    ```
 
-5. **Deploy the service.** GitHub must reach the webhook over the
+5. **Deploy the service.** This step is for creating the service. To ship a new version, use
+   [the button](#deploy-with-one-button). If you ever deploy by hand, any manual deploy must set
+   `DC_ENGINE_SHA` to the commit it built: the receiver writes the files that engine reads.
+   GitHub must reach the webhook over the
    public internet, so the service allows unauthenticated requests —
    the receiver's own signature gate (`401` on a bad signature) is the
    defense, and Cloud Run's TLS terminates outside the container. The
@@ -270,24 +353,12 @@ Go to the engine repo → **Settings** → **Actions** → **General**:
 Run at every engine release (a commit that bumps `ENGINE_VERSION` in
 `engine/version.py` and is pushed to the default branch).
 
-### Per-release engine-pin bump
+### The engine version new installs get
 
-The receiver's welcome-PR template carries the engine commit SHA as
-deployment configuration (`DC_ENGINE_SHA` in the Cloud Run service
-environment).  It is not read from the engine repo at runtime — a
-customer's installation token cannot read the engine repo (the receiver
-stays stateless), and updates are on-request (R-H1/R-F2).  The SHA
-must be bumped by hand at every release. A new receiver image repeats
-steps 4–5 of the initial deploy with a new image tag.
-
-1. Identify the full 40-character SHA of the new release commit.
-2. In the Cloud Run service configuration, update the environment
-   variable `DC_ENGINE_SHA` to the new SHA.
-3. Deploy the updated service revision (new image tag if the receiver
-   also changed, otherwise `gcloud run services update` to update the
-   env var).
-4. Verify the welcome PR created by the next installation carries the
-   new SHA in the caller-file `engine_ref` line.
+Nothing to change by hand. The receiver's welcome-PR template carries the engine commit SHA as deployment
+configuration (`DC_ENGINE_SHA` in the Cloud Run service environment), and
+[the button](#deploy-with-one-button) sets it to the commit it deploys. After a release, press it, then check that
+the welcome PR of the next installation carries that SHA in the caller file's `uses:` line.
 
 A redeploy may land while a delivery is being processed; the receiver
 is stateless, so the delivery either finished (its effects are on
@@ -306,7 +377,7 @@ Confirm CI's `release-tag-check` job passes.
 ### Notify installers
 
 For each installed customer:
-- File or update a pull request that bumps `engine_ref` in their
+- File or update a pull request that bumps the commit SHA after `@` in the `uses:` line in their
   `.github/workflows/design-compare.yml` to the new commit SHA.  A tag
   name in the commit message makes the bump reviewable with a human
   label next to it, but the pinned value MUST be the commit SHA
@@ -322,12 +393,14 @@ The engine CI and the customer workflow pin the runner image
 and will retire the label when a new LTS is released.  When GitHub
 announces retirement:
 
-1. In one pull request, bump the image label in all three places
+1. In one pull request, bump the image label in all these places
    together:
    - `.github/workflows/ci.yml` (the `runs-on:` line)
    - `.github/workflows/design-compare.yml` (the reusable workflow)
    - `tests/integration/test_design_compare_workflow_contract.py`
      (the `_IMAGE` constant)
+   - `.github/workflows/deploy-receiver.yml` and the `runs-on` rule in
+     `tests/integration/test_deploy_workflow_contract.py`
 2. Re-run the full CI suite.  If `engine/samples/` golden files
    disagree after the image change, re-record them (CI's output is the
    authority).

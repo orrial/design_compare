@@ -1589,6 +1589,7 @@ accidents:
   on-request. This reads master R-H1's "current engine SHA" as "what
   the operator last deployed" — flagged to the owner with the
   release-runbook rule: bump the configured SHA at each engine release.
+  (Replaced by DC-50: the SHA now moves with every receiver deploy.)
 - **Synchronous, no queue (v1).** Flows are 3–9 API calls inside the
   10-second window; a missed delivery is recovered by manual
   redelivery (R-H7), every handler is idempotent under sequential
@@ -1665,7 +1666,8 @@ accidents:
 Hand-offs: DC-26's parked facts gate the live verdict posts inside J0;
 DC-33's campaign re-proves them against the real service. The engine
 pin (`DC_ENGINE_REPOSITORY` / `DC_ENGINE_SHA`) is bumped per engine
-release per DEPLOY.md's update rule.
+release per DEPLOY.md's update rule. (Replaced by DC-50: it moves with every
+receiver deploy.)
 
 Requirements: `.requirements/20261208T221000Z_m7c_cloud_run_staging/REQUIREMENTS.md`
 · Step: `.system_design/steps/m7c_cloud_run_staging.md`
@@ -3862,3 +3864,58 @@ the workflow.
 
 Requirements: `.requirements/20261227T150056Z_prefill_real_export/REQUIREMENTS.md` · Steps:
 `.system_design/steps/dc49_*.md`
+
+
+## DC-50 — the receiver is deployed with one button
+
+**Product view.** A merged receiver change reaches customers only once it is deployed. The deploy was a hand-typed
+sequence, and DC-49 sat merged but not live. An operator now presses **Run workflow** on `deploy-receiver`
+(`.github/workflows/deploy-receiver.yml`); the run is green only when the new version is really serving.
+
+**Flow.** One job: check out → may this commit be deployed? → build the image → sign in to Google Cloud → push →
+deploy and move the traffic → is the new revision serving? → does the live webhook reject an unsigned request?
+
+**Decisions, and why:**
+
+- **The engine version moves with every deploy** (owner, 2026-12-31). The receiver writes a new customer's setup files,
+  and `DC_ENGINE_SHA` picks the engine that reads them; if the two drift, the customer's first run breaks. That
+  happened: the 2026-12-09 pin cannot run the file layout DC-49's welcome pull request writes. Both now come from one
+  commit. This replaces M7c's "bumped per engine release", a step that never fired because `ENGINE_VERSION` never
+  changed. Existing installations keep the version pinned in their own repository.
+- **Only the tested tip of `main`** (owner for "tested"). `main` is not branch-protected, so the button checks the `ci`
+  run of the commit itself. The tip rule stops a "Re-run" of an old run from quietly putting old code, and an old
+  engine version, back into service. Going back is a deliberate `update-traffic` command in the runbook.
+- **No key in GitHub.** The repository is public, so sign-in is Workload Identity Federation. The real lock is on
+  Google's side (repository id, owner id, `refs/heads/main`, this workflow file): a branch can edit the workflow's own
+  checks, but cannot change what Google accepts.
+- **Built on the GitHub runner, not Cloud Build** (owner). The deploy account then needs write access to one image
+  repository, not Cloud Build and its storage bucket. The build runs before the sign-in step, so no credential file is
+  in the build folder. `app/cloudbuild.yaml` stays for the manual path.
+- **The deploy account gets the least that works** (setup commands in `app/DEPLOY.md`): developer on the one service,
+  read-only Cloud Run on the project (the deploy command follows an operation that lives outside the service), "act as"
+  on the runtime account only, and write access to the one image repository. The sign-in conditions use GitHub's id
+  claims and workflow path, never `sub`: this repository issues the newer id-carrying `sub` format.
+- **Nothing about the service's settings is printed.** Run logs of a public repository are public and cannot be taken
+  back.
+- **`--update-env-vars`, never `--set-env-vars`.** The set form deletes every variable it does not name.
+- **Traffic is moved and then measured.** A deploy can succeed while traffic stays on the old revision.
+- **The checks are a small script** (`scripts/deploy_checks.py`), not shell in the workflow, so they can be tested;
+  the workflow keeps only the commands an operator recognises from the runbook.
+- **No automatic rollback.** A red run after the traffic moved leaves the new version live, and the operator decides.
+  A rollback script would be a second deploy path that is exercised only on a bad day.
+
+**Trust, stated plainly.** Anyone with write access to the repository can press the button; they need no Google
+rights. What goes live is the tip of `main`, so whoever can push to `main` decides what runs, and the deploy account
+may act as the service's runtime account, so control of `main` is control of whatever that account may do. DC-50 keeps
+the service's settings as they are. Two follow-ups narrow this: a dedicated runtime account with only what the service
+needs, and branch protection on `main` (which limits what reaches `main`, not who may press).
+
+**What "tested" does not cover.** On `main`, `ci` skips the two jobs that call the reusable engine workflow for real;
+they run on the pull request before the merge. The image is built fresh at deploy time (moving base image, unpinned
+`cryptography`) and `ci` does not build it. The live checks catch an image that does not start or does not answer.
+
+**Not provable before merge:** GitHub offers the button only for a workflow on the default branch, and the one-time
+Google Cloud setup is the operator's. Tests cover the checks, the workflow's wiring and a rehearsal with stand-ins.
+
+Requirements: `.requirements/20261231T124306Z_one_button_deploy/REQUIREMENTS.md` · Steps:
+`.system_design/steps/dc50_*.md`
