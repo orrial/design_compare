@@ -93,6 +93,8 @@ jobs:
             tests/unit/test_engine_report.py \
             tests/unit/test_compare_dry_run_outputs.py \
             tests/unit/test_check_release_tag.py \
+            tests/unit/test_deploy_checks.py \
+            tests/integration/test_deploy_workflow_contract.py \
             tests/integration/test_engine_parity_contract.py \
             tests/unit/test_engine_measure.py \
             tests/integration/test_design_compare_workflow_contract.py \
