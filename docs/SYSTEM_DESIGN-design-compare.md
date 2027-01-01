@@ -3906,9 +3906,9 @@ deploy and move the traffic → is the new revision serving? → does the live w
 
 **Trust, stated plainly.** Anyone with write access to the repository can press the button; they need no Google
 rights. What goes live is the tip of `main`, so whoever can push to `main` decides what runs, and the deploy account
-may act as the service's runtime account, so control of `main` is control of whatever that account may do. DC-50 keeps
-the service's settings as they are. Two follow-ups narrow this: a dedicated runtime account with only what the service
-needs, and branch protection on `main` (which limits what reaches `main`, not who may press).
+may act as the service's runtime account, so control of `main` is control of whatever that account may do. DC-51 narrows
+that account to the service's three secrets; branch protection on `main` (DC-7) is still open and limits what reaches
+`main`, not who may press.
 
 **What "tested" does not cover.** On `main`, `ci` skips the two jobs that call the reusable engine workflow for real;
 they run on the pull request before the merge. The image is built fresh at deploy time (moving base image, unpinned
@@ -3919,3 +3919,39 @@ Google Cloud setup is the operator's. Tests cover the checks, the workflow's wir
 
 Requirements: `.requirements/20261231T124306Z_one_button_deploy/REQUIREMENTS.md` · Steps:
 `.system_design/steps/dc50_*.md`
+
+
+## DC-51 — the receiver runs as its own account
+
+**Product view.** The receiver faces the open internet. It ran as Google's default account, with Editor rights on the
+whole project, so one flaw in it would have exposed everything. It now runs as an account that can read the service's
+three secrets and nothing else.
+
+**Who can do what:**
+
+| Account | Rights | Used by |
+|---|---|---|
+| `receiver-runtime` | Read `dc-app-id`, `dc-webhook-secret`, `dc-private-key`, granted on each secret | The running service |
+| `github-deployer` | As in DC-50; "act as" `receiver-runtime` only | The deploy button |
+| Default compute account | `roles/cloudbuild.builds.builder` on the project | The manual build only |
+
+**Decisions, and why:**
+
+- **A grant on each secret**, not on the project: a secret added later is not readable by default.
+- **The deploy command names the account** (`--service-account`). `gcloud` would keep it anyway; naming it puts a
+  hand-changed account back at the next press.
+- **The default account keeps a build role** (owner, 2026-12-31). The manual build runs as it, and it is the backup way
+  to ship. Nothing else found uses the account. It can still write images and storage; only a project owner can now act
+  as it.
+- **Move first, remove second.** The service reads its secrets each time an instance starts, so the old account keeps
+  its access until the service no longer runs as it.
+
+**Consequence: rollback has a floor.** A revision made before the move runs as the default account, which can no longer
+read the secrets, so it cannot start. Roll back only to later revisions. For older code, deploy the old image again with
+its `DC_ENGINE_SHA` and move the traffic to it; a new revision takes the current account.
+
+**What is still exposed.** A change on `main` can deploy any code as `receiver-runtime`, which can read the GitHub App's
+private key. That is inherent in deploying the service; DC-7 (protect `main`) is the remaining guard.
+
+Requirements: `.requirements/20261231T220550Z_receiver_service_account/REQUIREMENTS.md` · Steps:
+`.system_design/steps/dc51_*.md`

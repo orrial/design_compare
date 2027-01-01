@@ -65,10 +65,12 @@ jobs:
 
       # --update-env-vars keeps every other setting; --set-env-vars would delete them.
       # The engine version moves with the receiver, which writes the files it reads.
+      # The account is named, so a hand-changed one is put back.
       - name: Deploy, then move all traffic to the new version
         run: |
           gcloud run deploy design-compare-receiver --project design-compare-receiver --region europe-west1 \
-            --image "$IMAGE" --update-env-vars "DC_ENGINE_REPOSITORY=$GITHUB_REPOSITORY,DC_ENGINE_SHA=$GITHUB_SHA" --quiet
+            --image "$IMAGE" --service-account receiver-runtime@design-compare-receiver.iam.gserviceaccount.com \
+            --update-env-vars "DC_ENGINE_REPOSITORY=$GITHUB_REPOSITORY,DC_ENGINE_SHA=$GITHUB_SHA" --quiet
           gcloud run services update-traffic design-compare-receiver --project design-compare-receiver --region europe-west1 \
             --to-latest --quiet
 
